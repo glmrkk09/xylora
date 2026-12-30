@@ -64,7 +64,7 @@ import com.xylora.app.ui.components.ChannelAvatar
 import com.xylora.app.ui.components.LoadingRow
 import com.xylora.app.ui.components.PlaylistCardRow
 import com.xylora.app.ui.components.VideoRow
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -80,7 +80,7 @@ fun ChannelScreen(
     onOpenPlaylist: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     var channel by remember { mutableStateOf<Channel?>(null) }
     var loadingChannel by remember { mutableStateOf(true) }

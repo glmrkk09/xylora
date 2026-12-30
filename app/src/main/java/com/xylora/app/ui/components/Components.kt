@@ -79,7 +79,7 @@ import com.xylora.app.data.network.MessageBus
 import com.xylora.app.domain.VideoItem
 import com.xylora.app.domain.formatCount
 import com.xylora.app.domain.formatDuration
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import com.xylora.app.ui.theme.glass
@@ -274,7 +274,7 @@ fun PillTag(text: String, modifier: Modifier = Modifier, color: Color = VPalette
 
 @Composable
 fun ChannelAvatar(url: String, name: String, size: Dp = 40.dp) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     Box(
         modifier = Modifier
             .size(size)
@@ -467,7 +467,7 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -514,7 +514,7 @@ fun LoadingRow(text: String = "Loading…", modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         CircularProgressIndicator(
-            color = LocalVitreoAccent.current.primary,
+            color = LocalXyloraAccent.current.primary,
             strokeWidth = 2.5.dp,
             modifier = Modifier.size(20.dp)
         )
@@ -586,7 +586,7 @@ fun MessageHost(messages: SharedFlow<String>, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 CircularProgressIndicator(
-                    color = LocalVitreoAccent.current.primary,
+                    color = LocalXyloraAccent.current.primary,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(14.dp)
                 )
@@ -602,7 +602,7 @@ fun MessageHost(messages: SharedFlow<String>, modifier: Modifier = Modifier) {
 fun UpdateBanner(onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
     val state by AppUpdater.state.collectAsState()
     val context = LocalContext.current
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val manifest = state.available ?: return
     val ready = state.readyPath.isNotBlank()
     Box(
@@ -680,7 +680,7 @@ fun DownloadCard(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val active = entity.state == DownloadEntity.ACTIVE
     val done = entity.state == DownloadEntity.DONE
     val failed = entity.state == DownloadEntity.FAILED
@@ -803,7 +803,7 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 @Composable
-fun VitreoLogo(size: Dp = 28.dp, modifier: Modifier = Modifier) {
+fun XyloraLogo(size: Dp = 28.dp, modifier: Modifier = Modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         androidx.compose.foundation.Image(
             painter = androidx.compose.ui.res.painterResource(com.xylora.app.R.drawable.logo_xylora),

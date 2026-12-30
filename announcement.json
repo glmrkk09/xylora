@@ -1,0 +1,9 @@
+{
+  "id": "2026-12-31-1",
+  "active": false,
+  "enforced": true,
+  "type": "app",
+  "title": "Update required",
+  "message": "A new version of Xylora is available. Update to keep listening.",
+  "button": ""
+}

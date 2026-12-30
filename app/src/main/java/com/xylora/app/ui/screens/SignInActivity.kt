@@ -9,6 +9,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +31,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,13 +54,14 @@ import com.xylora.app.data.network.CapturedSession
 import com.xylora.app.data.network.WebSessionMode
 import com.xylora.app.data.prefs.AppSettings
 import com.xylora.app.di.AppGraph
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
-import com.xylora.app.ui.theme.VitreoTheme
+import com.xylora.app.ui.theme.VShapes
+import com.xylora.app.ui.theme.XyloraTheme
 import kotlinx.coroutines.launch
 
 /**
- * In-app Google sign-in for YouTube Music. Uses the same WebView flow as ReChord:
+ * In-app Google sign-in for YouTube Music. Uses a WebView flow:
  * Google login redirects to music.youtube.com, the live page's `ytcfg` identity
  * is captured only when the listener confirms, and the channel scope / visitor
  * data are installed into the Innertube session. IP rotation is hard-disabled
@@ -71,7 +79,7 @@ class SignInActivity : ComponentActivity() {
         val initialCookie = intent?.getStringExtra(EXTRA_COOKIE)
         setContent {
             val settings by graph.prefs.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
-            VitreoTheme(settings) {
+            XyloraTheme(settings) {
                 SignInScreen(
                     graph = graph,
                     mode = mode,
@@ -140,7 +148,7 @@ private fun SignInScreen(
     onClose: (() -> Unit)? = null,
     onSaved: () -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     var captureRequest by remember(mode) { mutableIntStateOf(0) }
     var pageReady by remember(mode) { mutableStateOf(false) }
@@ -148,6 +156,8 @@ private fun SignInScreen(
     var failed by remember(mode) { mutableStateOf(false) }
     var status by remember(mode) { mutableStateOf<String?>(null) }
     var saving by remember(mode) { mutableStateOf(false) }
+    var loading by remember(mode) { mutableStateOf(true) }
+    var reload by remember(mode) { mutableIntStateOf(0) }
     var pasteDialog by remember { mutableStateOf(false) }
     var pasteInput by remember { mutableStateOf("") }
 
@@ -193,100 +203,100 @@ private fun SignInScreen(
         )
     }
 
+    val caption = when {
+        saving -> "Saving your session…"
+        status != null -> status.orEmpty()
+        failed -> "That profile couldn't be read. Pick another account and try again."
+        pageReady -> "Check your profile, then confirm below."
+        mode == WebSessionMode.SIGN_IN -> "Use your Google account. You can pick a channel afterwards."
+        else -> "Open the avatar menu and switch to the channel you want."
+    }
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = close) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Close",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                IconButton(onClick = close, modifier = Modifier.clip(CircleShape).background(VPalette.SurfaceHigh)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = VPalette.TextPrimary)
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = if (mode == WebSessionMode.SIGN_IN) "Sign in to YouTube Music" else "Choose profile",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    val caption = when {
-                        saving -> "Saving session…"
-                        status != null -> status
-                        pageReady && failed -> "That profile could not be read. Pick another account in the page."
-                        pageReady -> "Pick your profile on the page, then confirm. IP rotation stays off."
-                        mode == WebSessionMode.SIGN_IN -> "Sign in with Google. Multi-channel accounts can choose a channel first."
-                        else -> "Open the avatar menu on the page and switch to the channel you want."
-                    }
-                    if (caption != null) {
-                        Text(
-                            text = caption,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (failed) VPalette.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                        )
-                    }
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        failed = false
+                        status = null
+                        pageReady = false
+                        confirming = false
+                        captureRequest = 0
+                        reload++
+                    },
+                    enabled = !saving,
+                    modifier = Modifier.clip(CircleShape).background(VPalette.SurfaceHigh),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Start again", tint = VPalette.TextPrimary)
                 }
-                if (saving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.padding(end = 12.dp).size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = accent.primary,
+            }
+
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Text(
+                    if (mode == WebSessionMode.SIGN_IN) "Sign in to YouTube Music" else "Choose your profile",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = VPalette.TextPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    caption,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (failed) VPalette.Warning else VPalette.TextSecondary,
+                )
+            }
+
+            // A fixed-height slot, so the page doesn't jump when loading ends.
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(3.dp)) {
+                if (loading || saving) {
+                    LinearProgressIndicator(Modifier.fillMaxSize().clip(VShapes.Pill), color = accent.primary)
+                }
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).clip(VShapes.Large)) {
+                key(reload) {
+                    YtMusicLoginScreen(
+                        mode = mode,
+                        initialCookie = initialCookie,
+                        captureRequest = captureRequest,
+                        onPageReady = { ready ->
+                            pageReady = ready
+                            if (!ready) confirming = false
+                        },
+                        onCaptureUnavailable = {
+                            confirming = false
+                            failed = true
+                        },
+                        onCaptured = { session -> applyCaptured(session) },
+                        onLoading = { loading = it },
                     )
                 }
             }
 
-            YtMusicLoginScreen(
-                mode = mode,
-                initialCookie = initialCookie,
-                captureRequest = captureRequest,
-                onPageReady = { ready ->
-                    pageReady = ready
-                    if (!ready) confirming = false
-                },
-                onCaptureUnavailable = {
-                    confirming = false
-                    failed = true
-                },
-                onCaptured = { session -> applyCaptured(session) },
-                modifier = Modifier.weight(1f),
-            )
-
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                TextButton(
-                    onClick = {
-                        pasteInput = ""
-                        pasteDialog = true
-                    }
-                ) {
-                    Text("Paste a cookie header", color = accent.primary)
-                }
-                Spacer(Modifier.weight(1f))
                 if (pageReady) {
-                    TextButton(
+                    Button(
                         onClick = {
                             failed = false
                             confirming = true
                             captureRequest++
                         },
                         enabled = !confirming && !saving,
+                        shape = VShapes.Pill,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
-                        Text(
-                            if (confirming) "Checking…" else if (mode == WebSessionMode.SWITCH_CHANNEL) "Use this profile" else "Use this profile",
-                            color = accent.primary,
-                        )
+                        Text(if (confirming) "Checking…" else "Use this profile", fontWeight = FontWeight.SemiBold)
                     }
+                }
+                TextButton(onClick = { pasteInput = ""; pasteDialog = true }) {
+                    Text("Trouble signing in? Paste a cookie header", color = VPalette.TextSecondary)
                 }
             }
         }

@@ -54,7 +54,7 @@ import com.xylora.app.download.DownloadScheduler
 import com.xylora.app.ui.components.DownloadCard
 import com.xylora.app.ui.components.EmptyState
 import com.xylora.app.ui.components.ScreenHeader
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import kotlinx.coroutines.launch
@@ -68,7 +68,7 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val downloads by graph.db.downloadDao().observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by graph.prefs.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
 
@@ -294,7 +294,7 @@ private fun FolderRow(name: String, done: Int, total: Int, open: Boolean, onClic
         Icon(
             if (open) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
             contentDescription = if (open) "Close folder" else "Open folder",
-            tint = LocalVitreoAccent.current.primary,
+            tint = LocalXyloraAccent.current.primary,
             modifier = Modifier.size(32.dp)
         )
         Spacer(Modifier.width(14.dp))
@@ -324,7 +324,7 @@ private fun SectionLabel(title: String, count: String) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = VPalette.TextPrimary, fontWeight = FontWeight.Bold)
-        Text(count, style = MaterialTheme.typography.labelMedium, color = LocalVitreoAccent.current.primary)
+        Text(count, style = MaterialTheme.typography.labelMedium, color = LocalXyloraAccent.current.primary)
     }
 }
 

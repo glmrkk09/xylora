@@ -7,7 +7,7 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /**
- * ReChord's "is this URL real" test: ask for as large a range as playback will, starting past
+ * The "is this URL real" test: ask for as large a range as playback will, starting past
  * the first MiB where some clients' URLs stop being authorised, and insist bytes arrive.
  */
 internal object MediaProbe {

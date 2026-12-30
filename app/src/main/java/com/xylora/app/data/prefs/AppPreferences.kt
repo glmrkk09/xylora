@@ -14,21 +14,16 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
-private val Context.vitreoDataStore: DataStore<Preferences> by preferencesDataStore(name = "vitreo")
+private val Context.xyloraDataStore: DataStore<Preferences> by preferencesDataStore(name = "vitreo")
 
 data class AppSettings(
-    val preferredQuality: String = "auto",
-    val defaultPlaybackSpeed: Float = 1f,
     val autoplayNext: Boolean = true,
     val stopOnSwipe: Boolean = true,
-    val autoplay: Boolean = true,
+    val mixWithOthers: Boolean = false,
     val subtitleEnabled: Boolean = true,
-    val subtitleSize: Int = 2,
-    val subtitleHeight: Float = 0.19f,
-    val subtitleBackground: Boolean = true,
     val subtitleWordByWord: Boolean = false,
-    val subtitleLanguage: String = "en",
     val downloadFolder: String = "",
     val parallelDownloads: Int = 2,
     val themeAccent: String = "white",
@@ -38,23 +33,15 @@ data class AppSettings(
     val reduceDynamicBlur: Boolean = false,
     val autoUpdate: Boolean = true,
     val amoled: Boolean = false,
-    val fontSize: Int = 1,
     val showThumbnails: String = "always",
     val loopVideo: Boolean = false,
-    val skipIntroSec: Int = 0,
-    val dataSaver: Boolean = false,
     val autoDeleteWatched: Boolean = false,
     val downloadQuality: String = "1080",
     val wifiOnlyDownloads: Boolean = false,
-    val autoDownloadSubs: Boolean = false,
-    val autoplayInFeed: Boolean = false,
-    val hideWatched: Boolean = false,
-    val hideShorts: Boolean = false,
     val hideCategories: String = "",
-    val categoryOrder: String = "",
     val forcePipedOnly: Boolean = false,
     val signedIn: Boolean = false,
-    val autoFetchProxies: Boolean = true,
+    val autoFetchProxies: Boolean = false,
     val profileName: String = "You",
     val partyServer: String = "",
     val profileAvatar: String = "",
@@ -67,21 +54,15 @@ data class AppSettings(
 
 class AppPreferences(context: Context) {
 
-    private val store: DataStore<Preferences> = context.applicationContext.vitreoDataStore
+    private val store: DataStore<Preferences> = context.applicationContext.xyloraDataStore
 
     val settings: Flow<AppSettings> = store.data.map { p ->
         AppSettings(
-            preferredQuality = p[K.prefQuality] ?: "auto",
-            defaultPlaybackSpeed = p[K.playbackSpeed] ?: 1f,
             autoplayNext = p[K.autoplayNext] ?: true,
             stopOnSwipe = p[K.stopOnSwipe] ?: true,
-            autoplay = p[K.autoplayHome] ?: true,
+            mixWithOthers = p[K.mixWithOthers] ?: false,
             subtitleEnabled = p[K.subtitleEnabled] ?: true,
-            subtitleSize = p[K.subtitleSize] ?: 2,
-            subtitleHeight = p[K.subtitleHeight] ?: 0.19f,
-            subtitleBackground = p[K.subtitleBackground] ?: true,
             subtitleWordByWord = p[K.subtitleWordByWord] ?: false,
-            subtitleLanguage = p[K.subtitleLanguage] ?: "en",
             downloadFolder = p[K.downloadFolder] ?: "",
             parallelDownloads = (p[K.parallelDownloads] ?: 2).coerceIn(1, 5),
             themeAccent = p[K.themeAccent] ?: "white",
@@ -91,23 +72,15 @@ class AppPreferences(context: Context) {
             reduceDynamicBlur = p[K.reduceDynamicBlur] ?: false,
             autoUpdate = p[K.autoUpdate] ?: true,
             amoled = p[K.amoled] ?: false,
-            fontSize = p[K.fontSize] ?: 1,
             showThumbnails = p[K.showThumbnails] ?: "always",
             loopVideo = p[K.loopVideo] ?: false,
-            skipIntroSec = p[K.skipIntroSec] ?: 0,
-            dataSaver = p[K.dataSaver] ?: false,
             autoDeleteWatched = p[K.autoDeleteWatched] ?: false,
             downloadQuality = p[K.downloadQuality] ?: "1080",
             wifiOnlyDownloads = p[K.wifiOnlyDownloads] ?: false,
-            autoDownloadSubs = p[K.autoDownloadSubs] ?: false,
-            autoplayInFeed = p[K.autoplayInFeed] ?: false,
-            hideWatched = p[K.hideWatched] ?: false,
-            hideShorts = p[K.hideShorts] ?: false,
             hideCategories = p[K.hideCategories] ?: "",
-            categoryOrder = p[K.categoryOrder] ?: "",
             forcePipedOnly = p[K.forcePipedOnly] ?: false,
             signedIn = p[K.signedIn] ?: false,
-            autoFetchProxies = p[K.autoFetchProxies] ?: true,
+            autoFetchProxies = p[K.autoFetchProxies] ?: false,
             profileName = p[K.profileName] ?: "You",
             partyServer = p[K.partyServer] ?: "",
             profileAvatar = p[K.profileAvatar] ?: "",
@@ -125,17 +98,11 @@ class AppPreferences(context: Context) {
         store.edit { block(it) }
     }
 
-    suspend fun setPreferredQuality(v: String) = edit { it[K.prefQuality] = v }
-    suspend fun setPlaybackSpeed(v: Float) = edit { it[K.playbackSpeed] = v }
+    suspend fun setMixWithOthers(v: Boolean) = edit { it[K.mixWithOthers] = v }
     suspend fun setStopOnSwipe(v: Boolean) = edit { it[K.stopOnSwipe] = v }
     suspend fun setAutoplayNext(v: Boolean) = edit { it[K.autoplayNext] = v }
-    suspend fun setAutoplayHome(v: Boolean) = edit { it[K.autoplayHome] = v }
     suspend fun setSubtitleEnabled(v: Boolean) = edit { it[K.subtitleEnabled] = v }
-    suspend fun setSubtitleSize(v: Int) = edit { it[K.subtitleSize] = v }
-    suspend fun setSubtitleHeight(v: Float) = edit { it[K.subtitleHeight] = v }
-    suspend fun setSubtitleBackground(v: Boolean) = edit { it[K.subtitleBackground] = v }
     suspend fun setSubtitleWordByWord(v: Boolean) = edit { it[K.subtitleWordByWord] = v }
-    suspend fun setSubtitleLanguage(v: String) = edit { it[K.subtitleLanguage] = v }
     suspend fun setDownloadFolder(v: String) = edit { it[K.downloadFolder] = v }
     suspend fun setParallelDownloads(v: Int) = edit { it[K.parallelDownloads] = v.coerceIn(1, 5) }
     suspend fun setThemeAccent(v: String) = edit { it[K.themeAccent] = v }
@@ -145,20 +112,12 @@ class AppPreferences(context: Context) {
     suspend fun setReduceDynamicBlur(v: Boolean) = edit { it[K.reduceDynamicBlur] = v }
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
     suspend fun setAmoled(v: Boolean) = edit { it[K.amoled] = v }
-    suspend fun setFontSize(v: Int) = edit { it[K.fontSize] = v }
     suspend fun setShowThumbnails(v: String) = edit { it[K.showThumbnails] = v }
     suspend fun setLoopVideo(v: Boolean) = edit { it[K.loopVideo] = v }
-    suspend fun setSkipIntro(v: Int) = edit { it[K.skipIntroSec] = v }
-    suspend fun setDataSaver(v: Boolean) = edit { it[K.dataSaver] = v }
     suspend fun setAutoDeleteWatched(v: Boolean) = edit { it[K.autoDeleteWatched] = v }
     suspend fun setDownloadQuality(v: String) = edit { it[K.downloadQuality] = v }
     suspend fun setWifiOnlyDownloads(v: Boolean) = edit { it[K.wifiOnlyDownloads] = v }
-    suspend fun setAutoDownloadSubs(v: Boolean) = edit { it[K.autoDownloadSubs] = v }
-    suspend fun setAutoplayInFeed(v: Boolean) = edit { it[K.autoplayInFeed] = v }
-    suspend fun setHideWatched(v: Boolean) = edit { it[K.hideWatched] = v }
-    suspend fun setHideShorts(v: Boolean) = edit { it[K.hideShorts] = v }
     suspend fun setHideCategories(v: String) = edit { it[K.hideCategories] = v }
-    suspend fun setCategoryOrder(v: String) = edit { it[K.categoryOrder] = v }
     suspend fun setForcePipedOnly(v: Boolean) = edit { it[K.forcePipedOnly] = v }
     suspend fun setSignedIn(v: Boolean) = edit { it[K.signedIn] = v }
     suspend fun setAutoFetchProxies(v: Boolean) = edit { it[K.autoFetchProxies] = v }
@@ -189,6 +148,42 @@ class AppPreferences(context: Context) {
         it.remove(K.pendingUpdatePath)
     }
 
+    // ---- backup ----
+    /** Settings the user chose. Internal "raw_" entries (cookies, tokens, caches) never leave the device. */
+    suspend fun exportForBackup(): JSONObject {
+        val out = JSONObject()
+        store.data.first().asMap().forEach { (key, value) ->
+            if (!portable(key.name)) return@forEach
+            val (type, stored) = when (value) {
+                is Boolean -> "b" to value
+                is Int -> "i" to value
+                is Long -> "l" to value
+                is Float -> "f" to value.toDouble()
+                is String -> "s" to value
+                else -> return@forEach
+            }
+            out.put(key.name, JSONObject().put("t", type).put("v", stored))
+        }
+        return out
+    }
+
+    suspend fun importFromBackup(saved: JSONObject) = edit { p ->
+        saved.keys().forEach { name ->
+            if (!portable(name)) return@forEach
+            val entry = saved.getJSONObject(name)
+            when (entry.getString("t")) {
+                "b" -> p[booleanPreferencesKey(name)] = entry.getBoolean("v")
+                "i" -> p[intPreferencesKey(name)] = entry.getInt("v")
+                "l" -> p[longPreferencesKey(name)] = entry.getLong("v")
+                "f" -> p[floatPreferencesKey(name)] = entry.getDouble("v").toFloat()
+                "s" -> p[stringPreferencesKey(name)] = entry.getString("v")
+            }
+        }
+    }
+
+    private fun portable(name: String): Boolean =
+        !name.startsWith("raw_") && !name.startsWith("pending_update") && name !in DEVICE_ONLY
+
     // ---- clients.json cache ----
     suspend fun cachedClientsJson(): String? = store.data.first()[K.clientsJson]
     suspend fun setCachedClientsJson(json: String, fetchedAt: Long) = edit {
@@ -202,18 +197,21 @@ class AppPreferences(context: Context) {
     fun rawFlow(key: String): Flow<String?> = store.data.map { it[stringPreferencesKey("raw_$key")] }
     suspend fun putRaw(key: String, value: String) = edit { it[stringPreferencesKey("raw_$key")] = value }
 
+    suspend fun getBoolean(key: String, default: Boolean): Boolean =
+        store.data.first()[booleanPreferencesKey("raw_$key")] ?: default
+    suspend fun putBoolean(key: String, value: Boolean) = edit { it[booleanPreferencesKey("raw_$key")] = value }
+
+    private val DEVICE_ONLY = setOf(
+        "signed_in", "download_folder", "profile_avatar", "party_user_id",
+        "install_prompt_shown", "last_update_check", "clients_json", "clients_fetched_at"
+    )
+
     private object K {
-        val prefQuality = stringPreferencesKey("pref_quality")
-        val playbackSpeed = floatPreferencesKey("playback_speed")
         val autoplayNext = booleanPreferencesKey("autoplay_next")
         val stopOnSwipe = booleanPreferencesKey("stop_on_swipe")
-        val autoplayHome = booleanPreferencesKey("autoplay_home")
+        val mixWithOthers = booleanPreferencesKey("mix_with_others")
         val subtitleEnabled = booleanPreferencesKey("subtitle_enabled")
-        val subtitleSize = intPreferencesKey("subtitle_size")
-        val subtitleHeight = floatPreferencesKey("subtitle_height")
-        val subtitleBackground = booleanPreferencesKey("subtitle_background")
         val subtitleWordByWord = booleanPreferencesKey("subtitle_word_by_word")
-        val subtitleLanguage = stringPreferencesKey("subtitle_language")
         val downloadFolder = stringPreferencesKey("download_folder")
         val parallelDownloads = intPreferencesKey("parallel_downloads")
         val themeAccent = stringPreferencesKey("theme_accent")
@@ -223,20 +221,12 @@ class AppPreferences(context: Context) {
         val reduceDynamicBlur = booleanPreferencesKey("reduce_dynamic_blur")
         val autoUpdate = booleanPreferencesKey("auto_update")
         val amoled = booleanPreferencesKey("amoled")
-        val fontSize = intPreferencesKey("font_size")
         val showThumbnails = stringPreferencesKey("show_thumbnails")
         val loopVideo = booleanPreferencesKey("loop_video")
-        val skipIntroSec = intPreferencesKey("skip_intro_sec")
-        val dataSaver = booleanPreferencesKey("data_saver")
         val autoDeleteWatched = booleanPreferencesKey("auto_delete_watched")
         val downloadQuality = stringPreferencesKey("download_quality")
         val wifiOnlyDownloads = booleanPreferencesKey("wifi_only_downloads")
-        val autoDownloadSubs = booleanPreferencesKey("auto_download_subs")
-        val autoplayInFeed = booleanPreferencesKey("autoplay_in_feed")
-        val hideWatched = booleanPreferencesKey("hide_watched")
-        val hideShorts = booleanPreferencesKey("hide_shorts")
         val hideCategories = stringPreferencesKey("hide_categories")
-        val categoryOrder = stringPreferencesKey("category_order")
         val forcePipedOnly = booleanPreferencesKey("force_piped_only")
         val signedIn = booleanPreferencesKey("signed_in")
         val autoFetchProxies = booleanPreferencesKey("auto_fetch_proxies")

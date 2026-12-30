@@ -86,7 +86,7 @@ class LocalExtractorSource @JvmOverloads constructor(
                 headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
             }
             val method = request.httpMethod() ?: "GET"
-            // ReChord: "up next" is never read here and its request often hangs the whole extraction.
+            // "Up next" is never read here and its request often hangs the whole extraction.
             if (request.url().contains("/youtubei/v1/next")) {
                 return Response(200, "OK", emptyMap(), EMPTY_NEXT, request.url())
             }

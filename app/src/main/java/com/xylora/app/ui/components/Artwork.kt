@@ -1,7 +1,7 @@
 // Copied from ReChord (GPL-3.0), shared/.../data/model/Models.kt.
 package com.xylora.app.ui.components
 
-/** ReChord's artwork upsizing. */
+/** Artwork upsizing. */
 fun String.artworkAt(px: Int): String {
     if (startsWith("localcover:") || startsWith("file:") || startsWith("content:") || startsWith("smb://")) {
         return this

@@ -43,7 +43,14 @@ class AccountApi(private val session: YouTubeSession, private val http: OkHttpCl
                 .build()
             http.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "HTTP ${response.code}" }
-                Json.parseToJsonElement(response.body?.string().orEmpty())
+                Json.parseToJsonElement(response.body?.string().orEmpty()).also { root ->
+                    // An expired session still answers 200, just with a signed-out page.
+                    val signedOut = root.nodes().any {
+                        (it["key"] as? JsonPrimitive)?.contentOrNull == "logged_in" &&
+                            (it["value"] as? JsonPrimitive)?.contentOrNull == "0"
+                    }
+                    check(!signedOut) { "YouTube treated this request as signed out" }
+                }
             }
         }.onFailure { AppLog.error("Account", "Could not load $endpoint ${browseId.orEmpty()}", it) }.getOrNull()
     }
@@ -71,8 +78,11 @@ class AccountApi(private val session: YouTubeSession, private val http: OkHttpCl
     suspend fun name(): String? = post("account/account_menu", null)?.first("accountName")?.texts()?.firstOrNull()
 
     /** Songs on a page: "VLLM" is Liked songs, "FEmusic_home" is the account's home. */
-    suspend fun songs(browseId: String): List<VideoItem> {
-        val root = post("browse", browseId) ?: return emptyList()
+    suspend fun songs(browseId: String): List<VideoItem> = songsOrNull(browseId).orEmpty()
+
+    /** Null when the request failed, empty when the page really has no songs. */
+    suspend fun songsOrNull(browseId: String): List<VideoItem>? {
+        val root = post("browse", browseId) ?: return null
         return rows(root).mapNotNull { row ->
             val id = row.string("videoId") ?: return@mapNotNull null
             val text = row.texts().filter { it.isNotBlank() && it != " • " }

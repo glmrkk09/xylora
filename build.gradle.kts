@@ -1,6 +1,6 @@
 buildscript {
     repositories { google() }
-    // ReChord's D8/R8 override: the version bundled with AGP 8.10 cannot read Kotlin 2.3 metadata.
+    // D8/R8 override: the version bundled with AGP 8.10 cannot read Kotlin 2.3 metadata.
     dependencies { classpath("com.android.tools:r8:8.13.23") }
 }
 

@@ -9,3 +9,6 @@ class_name = "Party"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Party"]
+
+[vars]
+CERT_SHA256 = ""

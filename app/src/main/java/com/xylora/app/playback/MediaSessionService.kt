@@ -94,7 +94,22 @@ class PlaybackService : MediaSessionService() {
         return party.inParty && party.you?.isHost != true
     }
 
+    /** The next song people lined up in the room, which beats playlists and recommendations. */
+    private fun roomNext(id: String): com.xylora.app.domain.VideoItem? {
+        val party = com.xylora.app.party.PartyClient.state.value
+        if (!party.inParty) return null
+        val track = party.queue.items.firstOrNull { it.videoId != id } ?: return null
+        return com.xylora.app.domain.VideoItem(
+            id = track.videoId,
+            title = track.title,
+            channelName = track.artist,
+            thumbnailUrl = track.thumbnailUrl.orEmpty(),
+            durationSec = ((track.durationMs ?: 0L) / 1000L).toInt(),
+        )
+    }
+
     private fun pickNext(id: String): com.xylora.app.domain.VideoItem? {
+        roomNext(id)?.let { return it }
         val songs = PlaybackControls.related.filter { it.id != id && !it.isShort }
         val fresh = songs.filter { it.id !in PlaybackControls.history }.ifEmpty { songs }
         val random = PlaybackControls.shuffle
@@ -122,6 +137,7 @@ class PlaybackService : MediaSessionService() {
         val key = listOf(
             id, PlaybackControls.shuffle,
             PlayQueue.items.map { it.id },
+            roomNext(id)?.id,
             PlaybackControls.related.filter { it.id != id && !it.isShort }.map { it.id }
         )
         if (key == plannedKey) {
@@ -150,7 +166,9 @@ class PlaybackService : MediaSessionService() {
                 kotlinx.coroutines.delay(500L)
             }
             val graph = AppGraph.from(this@PlaybackService)
-            if (!skipWhenQueued && (!graph.prefs.current().autoplayNext || partyGuest() || PlayQueue.finished(id))) return@launch
+            if (!skipWhenQueued && (partyGuest() ||
+                    (roomNext(id) == null && (!graph.prefs.current().autoplayNext || PlayQueue.finished(id))))
+            ) return@launch
             val next = pickNext(id) ?: return@launch
 
             val saved = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -208,7 +226,7 @@ class PlaybackService : MediaSessionService() {
             val previous = player.getMediaItemAt(player.currentMediaItemIndex - 1).mediaId
             if (PlaybackControls.history.lastOrNull() != previous) PlaybackControls.history.add(previous)
             player.removeMediaItems(0, player.currentMediaItemIndex)
-            if (info.related.isNotEmpty()) PlaybackControls.related = info.related
+            PlaybackControls.related = info.related
             PlaybackControls.current = info
             if (info.source != "Downloaded") LinkRecovery.remember(info, 1080, emptyList())
             if (!PlaybackControls.uiVisible) com.xylora.app.ui.components.MiniPlayerState.videoId = info.videoId
@@ -237,7 +255,7 @@ class PlaybackService : MediaSessionService() {
             if (playbackState == Player.STATE_READY) prepareNext()
             if (playbackState != Player.STATE_ENDED) return
             val id = ExoBuilder.playerOrNull()?.currentMediaItem?.mediaId ?: return
-            if (autoplay && !partyGuest() && !PlayQueue.finished(id)) prepareNext(skip = true)
+            if (!partyGuest() && (roomNext(id) != null || (autoplay && !PlayQueue.finished(id)))) prepareNext(skip = true)
         }
     }
 
@@ -303,6 +321,8 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             AppGraph.from(this@PlaybackService).prefs.settings.collect {
                 stopOnSwipe = it.stopOnSwipe
+                // Without audio focus, a game starting its own sound no longer pauses the music.
+                player.setAudioAttributes(player.audioAttributes, !it.mixWithOthers)
                 if (autoplay != it.autoplayNext) {
                     autoplay = it.autoplayNext
                     plannedKey = null
@@ -320,7 +340,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Logs each play for Replay once 10 seconds of it have been heard. */
+    /** Logs each play for Replay once 2 seconds of it have been heard. */
     private fun trackListening(player: Player) {
         scope.launch {
             val dao = AppGraph.from(this@PlaybackService).db.listenDao()
@@ -343,7 +363,8 @@ class PlaybackService : MediaSessionService() {
                     startedAt = System.currentTimeMillis()
                 }
                 heard += step.coerceAtMost(2_000L)
-                if (heard < 10_000L) continue
+                // Low on purpose: a quick skip tells the recommendations something too.
+                if (heard < 2_000L) continue
                 if (row == 0L) {
                     val meta = item.mediaMetadata
                     row = dao.insert(
@@ -402,6 +423,23 @@ class PlaybackService : MediaSessionService() {
         .setIconResId(if (PlaybackControls.shuffle) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle)
         .setSessionCommand(SHUFFLE)
         .build()
+
+    /**
+     * Stays in the foreground while a track is loaded, even when paused. Otherwise Android can
+     * close the app behind a game, and the notification goes with it.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val player = session.player
+        val loaded = player.mediaItemCount > 0 &&
+            player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
+        try {
+            super.onUpdateNotification(session, startInForegroundRequired || loaded)
+        } catch (e: IllegalStateException) {
+            // Android 12+ refuses to start a foreground service from the background.
+            AppLog.error("Playback", "Could not stay in the foreground", e)
+            super.onUpdateNotification(session, startInForegroundRequired)
+        }
+    }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 

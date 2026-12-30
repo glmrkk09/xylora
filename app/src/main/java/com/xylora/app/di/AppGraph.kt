@@ -46,7 +46,7 @@ class AppGraph private constructor(context: Context) {
     val session: YouTubeSession = YouTubeSession(http, cookies, clients)
     val poTokens: PoTokenGenerator = PoTokenGenerator(appContext, http)
 
-    val rotator: ProxyRotator = ProxyRotator(prefs, http.okHttpClient) {
+    val rotator: ProxyRotator = ProxyRotator(appContext, prefs, http.okHttpClient) {
         session.clearCookies()
         clients.clearVisitorData()
         clients.bumpSessionEpoch()
@@ -83,7 +83,7 @@ class AppGraph private constructor(context: Context) {
         http.rotator = rotator
         com.xylora.app.data.lyrics.LyricsTransport.client = http.okHttpClient
         com.xylora.app.data.lyrics.LyricsRepository.youTubeMusic = catalog::lyrics
-        com.xylora.app.party.PartyClient.init(http.okHttpClient)
+        com.xylora.app.party.PartyClient.init(http.okHttpClient, appContext)
         http.headerProvider = {
             mapOf(
                 "User-Agent" to clients.activeUserAgent,
@@ -102,11 +102,12 @@ class AppGraph private constructor(context: Context) {
         clients.clearVisitorData()
         clients.bumpSessionEpoch()
         if (!value) session.clearCookies()
+        // New identity: load the player config and PoToken page before the next song needs them.
+        innertube.warm()
     }
 
     /**
-     * Applies a session captured from the live music.youtube.com page (ReChord
-     * flow): installs the cookie jar, pins the selected channel scope, adopts the
+     * Applies a session captured from the live music.youtube.com page: installs the cookie jar, pins the selected channel scope, adopts the
      * page's visitorData and hard-disables IP rotation while signed in.
      */
     suspend fun applyCapturedSession(captured: com.xylora.app.data.network.CapturedSession): Boolean {
@@ -118,6 +119,7 @@ class AppGraph private constructor(context: Context) {
         rotator.signedIn = true
         runCatching { poTokens.close() }
         clients.bumpSessionEpoch()
+        innertube.warm()
         return true
     }
 

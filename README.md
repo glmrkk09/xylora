@@ -1,4 +1,4 @@
-# Vitreo
+# Xylora
 
 Native, ad-free YouTube client for Android. Kotlin + Jetpack Compose + Material 3, single `:app` module, everything inside the APK.
 
@@ -19,9 +19,9 @@ Native, ad-free YouTube client for Android. Kotlin + Jetpack Compose + Material 
 
 ## Repository setup
 
-1. The repo is set to `glmrkk09/Vitreo`. To use a different one, either:
-   - edit `gradle.properties`: `vitreoRepo=yourname/vitreo`, or
-   - pass `-PvitreoRepo=yourname/vitreo` to Gradle / CI (the release workflow passes `${{ github.repository }}` automatically).
+1. The repo is set to `glmrkk09/Xylora`. To use a different one, either:
+   - edit `gradle.properties`: `xyloraRepo=yourname/xylora`, or
+   - pass `-PxyloraRepo=yourname/xylora` to Gradle / CI (the release workflow passes `${{ github.repository }}` automatically).
 2. `BuildConfig.UPDATE_BASE_URL` becomes `https://raw.githubusercontent.com/<repo>/main`, so `update.json` and `clients.json` at the repo root are fetched live by installed apps. The APK also bundles a copy of `clients.json` in assets as the offline seed.
 3. Update your repo path in `update.json`'s `apkUrl` (the release workflow rewrites it on every tag).
 
@@ -50,7 +50,7 @@ git tag v1.0.1
 git push origin v1.0.1
 ```
 
-`.github/workflows/release.yml` builds the release APK, computes its SHA-256, rewrites `update.json`, commits it to `main`, and publishes a GitHub Release with `vitreo-release.apk` and `update.json`. Installed apps pick up the new manifest within 6 hours or immediately on next launch.
+`.github/workflows/release.yml` builds the release APK, computes its SHA-256, rewrites `update.json`, commits it to `main`, and publishes a GitHub Release with `xylora-release.apk` and `update.json`. Installed apps pick up the new manifest within 6 hours or immediately on next launch.
 
 If CI signs releases with a dedicated keystore, add repository secrets: `VITREO_KEYSTORE_BASE64`, `VITREO_KEYSTORE_PASSWORD`, `VITREO_KEY_ALIAS`, `VITREO_KEY_PASSWORD`.
 

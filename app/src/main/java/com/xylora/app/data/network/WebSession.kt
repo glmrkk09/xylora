@@ -20,7 +20,7 @@ enum class WebSessionMode {
 /**
  * A session lifted out of the in-app browser: the cookie, plus who the page
  * being looked at says it is. Identity fields come from the live page's
- * `ytcfg` (ReChord port).
+ * `ytcfg`.
  */
 data class CapturedSession(
     val cookie: String,
@@ -36,7 +36,7 @@ data class CapturedSession(
     val loggedIn: Boolean,
 )
 
-/** ReChord parity: a cookie can sign Innertube requests only when it carries an API SID. */
+/** A cookie can sign Innertube requests only when it carries an API SID. */
 object AuthStore {
     fun hasApiSid(cookieHeader: String): Boolean {
         val names = cookieHeader.split(';')
@@ -48,11 +48,30 @@ object AuthStore {
 }
 
 /**
- * The WebView's own cookie jar, which is not the app's. ReChord BrowserSession port:
- * the two stores are separate, so signing out must clear the browser's Google cookies
+ * The WebView's own cookie jar, which is not the app's. The two stores are separate, so signing out must clear the browser's Google cookies
  * by name without wiping unrelated in-app browser logins.
  */
 object BrowserSession {
+
+    /**
+     * Empties the in-app browser's jar before a fresh sign-in. Expiring cookies one
+     * by one can leave some behind, and Google then reports a cookie problem. The
+     * app's saved session lives in a separate store and is not touched.
+     */
+    fun resetForSignIn(onDone: () -> Unit) {
+        val manager = runCatching { CookieManager.getInstance() }.getOrElse {
+            AppLog.error("SignIn", "no cookie manager to reset: ${it.message}")
+            onDone()
+            return
+        }
+        manager.removeAllCookies {
+            runCatching {
+                WebStorage.getInstance().deleteAllData()
+                manager.flush()
+            }
+            onDone()
+        }
+    }
 
     fun installGoogleCookies(cookieHeader: String) {
         clearGoogleCookies()
@@ -89,7 +108,7 @@ object BrowserSession {
             jar.split(';').forEach entryLoop@{ entry ->
                 val name = entry.substringBefore('=').trim()
                 if (name.isEmpty()) return@entryLoop
-                val expired = "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0"
+                val expired = "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Secure"
                 runCatching {
                     manager.setCookie(origin, "$expired; Path=/")
                     manager.setCookie(origin, "$expired; Path=/; Domain=$host")
@@ -115,6 +134,8 @@ object BrowserSession {
         "https://accounts.google.com",
         "https://www.google.com",
         "https://google.com",
+        "https://www.google.com.ph",
+        "https://accounts.google.com.ph",
     )
 
     private val YOUTUBE_ORIGINS = listOf(

@@ -1,5 +1,15 @@
 package com.xylora.app.ui.player
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,6 +44,10 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +78,7 @@ private var showTranslation by mutableStateOf(false)
  * Large left-aligned lyrics: the current line is lit (word by word where the
  * provider timed words), the rest soften with distance, and a tap seeks.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LyricsView(state: NowPlayingState, player: Player, onSeek: (Long) -> Unit) {
     val lyrics = state.lyrics
@@ -85,8 +101,16 @@ internal fun LyricsView(state: NowPlayingState, player: Player, onSeek: (Long) -
     val list = rememberLazyListState()
     val dragged by list.interactionSource.collectIsDraggedAsState()
     val synced = lyrics.synced
-    LaunchedEffect(state.lineIndex, lyrics, dragged) {
-        if (synced && !dragged && state.lineIndex >= 0) {
+    var picked by remember(lyrics) { mutableStateOf(emptySet<Int>()) }
+    val picking = picked.isNotEmpty()
+    val haptics = LocalHapticFeedback.current
+    BackHandler(enabled = picking) { picked = emptySet() }
+    fun toggle(index: Int) {
+        picked = if (index in picked) picked - index else if (picked.size < 10) picked + index else picked
+    }
+
+    LaunchedEffect(state.lineIndex, lyrics, dragged, picking) {
+        if (synced && !dragged && !picking && state.lineIndex >= 0) {
             runCatching { list.animateScrollToItem((state.lineIndex - 1).coerceAtLeast(0)) }
         }
     }
@@ -94,7 +118,22 @@ internal fun LyricsView(state: NowPlayingState, player: Player, onSeek: (Long) -
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = list,
-        modifier = Modifier.fillMaxSize(),
+        // Lines fade out at the top and bottom instead of being cut off.
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        (24.dp.toPx() / size.height).coerceAtMost(0.2f) to Color.Black,
+                        (1f - 96.dp.toPx() / size.height).coerceAtLeast(0.5f) to Color.Black,
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
         contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 24.dp, bottom = 220.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -102,7 +141,7 @@ internal fun LyricsView(state: NowPlayingState, player: Player, onSeek: (Long) -
             val active = synced && index == state.lineIndex
             val distance = if (synced) kotlin.math.abs(index - state.lineIndex) else 0
             val zoom by animateFloatAsState(if (!synced || active) 1f else 0.93f, spring(dampingRatio = 0.65f, stiffness = 260f), label = "zoom")
-            val soften by animateDpAsState(if (!synced || active || dragged) 0.dp else minOf(distance, 4).dp, tween(320), label = "soften")
+            val soften by animateDpAsState(if (!synced || active || dragged || picking) 0.dp else minOf(distance, 4).dp, tween(320), label = "soften")
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -112,7 +151,15 @@ internal fun LyricsView(state: NowPlayingState, player: Player, onSeek: (Long) -
                         transformOrigin = TransformOrigin(if (line.alignment == LyricAlignment.End) 1f else 0f, 0.5f)
                     }
                     .blur(soften)
-                    .clickable(enabled = synced) { onSeek(line.timeMs) }
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (index in picked) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                    .combinedClickable(
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (index !in picked) toggle(index)
+                        },
+                    ) { if (picking) toggle(index) else if (synced) onSeek(line.timeMs) }
+                    .padding(vertical = 4.dp)
             ) {
                 val reading = readings?.getOrNull(index)
                 val shown = translated?.getOrNull(index) ?: line
@@ -133,7 +180,48 @@ internal fun LyricsView(state: NowPlayingState, player: Player, onSeek: (Long) -
             )
         }
     }
-        Column(
+        if (picking) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(16.dp)
+                    .background(Color(0xE61C1C1E), RoundedCornerShape(24.dp))
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TextButton(onClick = { picked = emptySet() }) { Text("Cancel", color = Color.White) }
+                Button(
+                    onClick = {
+                        val chosen = picked.sorted()
+                        LyricShare.request = ShareRequest(
+                            lines = chosen.map { i ->
+                                val original = lyrics.lines[i].text.ifBlank { "♪" }
+                                ShareLine(
+                                    text = original,
+                                    reading = readings?.getOrNull(i)?.text?.takeIf { it != original },
+                                    // Included while the English toggle is on.
+                                    english = translated?.getOrNull(i)?.text?.takeIf { !it.trim().equals(original.trim(), ignoreCase = true) },
+                                )
+                            },
+                            // Each line stays as long as it is sung, within sensible limits.
+                            durations = chosen.map { i ->
+                                val next = lyrics.lines.getOrNull(i + 1)
+                                if (synced && next != null) (next.timeMs - lyrics.lines[i].timeMs).coerceIn(1800L, 10_000L) else 3000L
+                            },
+                            // Untimed lyrics take the sound from where the song is now.
+                            starts = if (synced) chosen.map { lyrics.lines[it].timeMs }
+                            else List(chosen.size) { player.currentPosition + it * 3000L },
+                            mediaId = player.currentMediaItem?.mediaId.orEmpty(),
+                            mediaUri = player.currentMediaItem?.localConfiguration?.uri,
+                            title = state.title, artist = state.artist, artwork = state.artwork,
+                        )
+                        picked = emptySet()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                ) { Text("Share") }
+            }
+        }
+        if (!picking) Column(
             Modifier.align(Alignment.BottomEnd).padding(16.dp),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp),

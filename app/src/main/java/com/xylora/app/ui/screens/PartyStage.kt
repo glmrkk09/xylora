@@ -1,10 +1,5 @@
 package com.xylora.app.ui.screens
 
-import android.media.AudioManager
-import android.media.ToneGenerator
-import android.view.HapticFeedbackConstants
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -15,8 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,19 +23,16 @@ import kotlinx.coroutines.launch
 
 private val pranks = listOf("shake" to "🫨 Shake", "buzz" to "📳 Buzz", "horn" to "📢 Horn", "flip" to "🙃 Flip")
 
-/** Everyone in the party, with reactions. Tap someone to prank them. */
+/** Everyone in the party, with reactions. Tap someone to mute or prank them. */
 @Composable
-fun PartyStage(members: List<PartyMember>, youId: String?, isHost: Boolean, allowPranks: Boolean) {
-    val view = LocalView.current
+fun PartyStage(members: List<PartyMember>, youId: String?, isHost: Boolean) {
     var picked by remember { mutableStateOf<String?>(null) }
-    val pranksAllowed by rememberUpdatedState(allowPranks)
-    var flipped by remember { mutableStateOf(false) }
-    val shake = remember { Animatable(0f) }
     val bubbles = remember { mutableStateMapOf<String, String>() }
-    val angle by animateFloatAsState(if (flipped) 180f else 0f, label = "flip")
 
     val speaking by PartyVoice.speaking.collectAsState()
+    val muted by PartyVoice.muted.collectAsState()
 
+    // Bubbles only; the prank itself is played app-wide by PrankLayer.
     LaunchedEffect(Unit) {
         PartyClient.effects.collect { fx ->
             launch {
@@ -50,15 +40,6 @@ fun PartyStage(members: List<PartyMember>, youId: String?, isHost: Boolean, allo
                 val seat = if (label == null) fx.from else fx.to
                 val bubble = label?.substringBefore(' ') ?: fx.kind
                 bubbles[seat] = bubble
-                if (label != null && fx.to == youId && pranksAllowed) when (fx.kind) {
-                    "shake" -> repeat(12) { shake.animateTo(if (it == 11) 0f else if (it % 2 == 0) 28f else -28f) }
-                    "buzz" -> repeat(6) { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); delay(150) }
-                    "horn" -> runCatching {
-                        val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
-                        try { tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900); delay(1000) } finally { tone.release() }
-                    }
-                    "flip" -> { flipped = true; delay(3000); flipped = false }
-                }
                 delay(2000)
                 if (bubbles[seat] == bubble) bubbles.remove(seat)
             }
@@ -66,14 +47,15 @@ fun PartyStage(members: List<PartyMember>, youId: String?, isHost: Boolean, allo
     }
 
     Column(
-        Modifier.padding(top = 14.dp).graphicsLayer { translationX = shake.value; rotationZ = angle },
+        Modifier.padding(top = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         members.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth()) {
                 row.forEach { m ->
                     val tint = listOf(0xFF7B2FF7, 0xFFE62BD8, 0xFF1E88E5, 0xFF00897B, 0xFFF4511E)[(m.memberId.hashCode() and 0x7FFFFFFF) % 5]
-                    val talking = m.memberId in speaking
+                    val isMuted = PartyVoice.muteKey(m) in muted
+                    val talking = !isMuted && m.memberId in speaking
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                             .clickable(enabled = m.memberId != youId) { picked = m.memberId }
@@ -91,6 +73,7 @@ fun PartyStage(members: List<PartyMember>, youId: String?, isHost: Boolean, allo
                             color = VPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             when {
+                                isMuted -> "🔇 Muted"
                                 !m.connected -> "Away"
                                 talking -> "Talking"
                                 m.isHost -> "Host"
@@ -100,6 +83,10 @@ fun PartyStage(members: List<PartyMember>, youId: String?, isHost: Boolean, allo
                             color = if (talking) VPalette.Success else VPalette.TextTertiary,
                         )
                         DropdownMenu(expanded = picked == m.memberId, onDismissRequest = { picked = null }) {
+                            DropdownMenuItem(
+                                text = { Text(if (isMuted) "🔊 Unmute" else "🔇 Mute") },
+                                onClick = { PartyVoice.toggleMute(m); picked = null }
+                            )
                             pranks.forEach { (kind, name) ->
                                 DropdownMenuItem(text = { Text(name) }, onClick = { PartyClient.fx(kind, m.memberId); picked = null })
                             }

@@ -1,12 +1,15 @@
 package com.xylora.app.data.network
 
 import com.xylora.app.AppLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.util.concurrent.atomic.AtomicInteger
@@ -68,7 +71,7 @@ data class ClientEntry(
                     "com.google.android.youtube/$version (Linux; U; Android 11) gzip"
                 name.startsWith("IOS") ->
                     "com.google.ios.youtube/$version (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-                name == "WEB_REMIX" || name == "WEB_CREATOR" || name.startsWith("WEB") || name == "MWEB" ->
+                webLike ->
                     PlayerClient.WEB_USER_AGENT
                 name.startsWith("TVHTML5") ->
                     PlayerClient.COBALT_USER_AGENT
@@ -105,7 +108,6 @@ data class ClientEntry(
     val requiresWebPoToken: Boolean
         get() = requirePoToken || requiresPotoken || name.startsWith("TVHTML5_SIMPLY")
 
-    /** Player-request `serviceIntegrityDimensions.poToken` binds to visitorData (TVHTML5_SIMPLY family). */
     val needsVisitorBoundPlayerToken: Boolean
         get() = poTokenVisitorBound || name.startsWith("TVHTML5_SIMPLY")
 
@@ -169,7 +171,7 @@ data class ClientsJson(
     val clients: List<ClientEntry> = emptyList()
 ) {
     fun usable(): List<ClientEntry> = clients
-        .filter { !it.name.isBlank() && (!it.requiresPotoken || it.usesWebPoTokens) }
+        .filter { it.name.isNotBlank() && (!it.requiresPotoken || it.usesWebPoTokens) }
         .sortedBy { it.priority }
 }
 
@@ -349,66 +351,64 @@ object DefaultClients {
     }
 }
 
-/** Loads and caches clients.json (bundled defaults → DataStore cache → GitHub raw refresh). */
 class ClientsJsonStore(
     private val http: CronetClient,
     private val prefs: com.xylora.app.data.prefs.AppPreferences,
     private val baseUrl: String,
     private val assetLoader: (() -> String?)? = null
 ) {
-    @Volatile
-    private var memory: ClientsJson? = null
-
-    @Volatile
-    var activeUserAgent: String = DefaultClients.list.clients.first().effectiveUserAgent
-        private set
-
-    @Volatile
-    var visitorData: String = ""
-        private set
-
-    @Volatile
-    private var visitorDataSessionBound = false
-
-    @Volatile
-    var poToken: String = ""
-        private set
-
-    @Volatile
-    var lastRefreshError: String? = null
-        private set
-
+    @Volatile private var memory: ClientsJson? = null
+    private val loadLock = Mutex()
     private val visitorLock = Mutex()
 
-    /** Bumped whenever anonymous identity changes (ban rotation, sign-in/out, clear auth). */
+    @Volatile var activeUserAgent: String = DefaultClients.list.clients.first().effectiveUserAgent
+        private set
+
+    @Volatile var visitorData: String = ""
+        private set
+
+    @Volatile private var visitorDataSessionBound: Boolean = false
+
+    @Volatile var poToken: String = ""
+        private set
+
+    @Volatile var lastRefreshError: String? = null
+        private set
+
     private val epoch = AtomicInteger(0)
 
     fun sessionEpoch(): Int = epoch.get()
-
     fun bumpSessionEpoch(): Int = epoch.incrementAndGet()
 
     suspend fun load(): ClientsJson {
         memory?.let { return it }
-        val cached = prefs.cachedClientsJson()
-        val cachedParsed = cached?.let { DefaultClients.parse(it) }?.takeIf { accepts(it) }
-        val assetParsed = assetLoader?.invoke()?.let { DefaultClients.parse(it) }?.takeIf { accepts(it) }
-        val parsed = cachedParsed ?: assetParsed ?: DefaultClients.list
-        memory = parsed
-        parsed.usable().firstOrNull()?.let { activeUserAgent = it.effectiveUserAgent }
-        visitorData = prefs.getRaw("visitor_data") ?: ""
-        // A persisted visitor id is anonymous unless a session scope adopts one at runtime.
-        visitorDataSessionBound = false
-        poToken = prefs.getRaw("po_token") ?: ""
-        return parsed
+        return loadLock.withLock {
+            memory?.let { return@withLock it }
+            val cached = prefs.cachedClientsJson()
+            val cachedParsed = cached?.let { DefaultClients.parse(it) }?.takeIf { accepts(it) }
+            val assetParsed = assetLoader?.invoke()?.let { DefaultClients.parse(it) }?.takeIf { accepts(it) }
+            // Newest wins, so an app update is not hidden by an old cache (ties keep the cache).
+            val parsed = listOfNotNull(cachedParsed, assetParsed).maxByOrNull { it.updated }
+                ?: DefaultClients.list
+            memory = parsed
+            parsed.usable().firstOrNull()?.let { activeUserAgent = it.effectiveUserAgent }
+            visitorData = prefs.getRaw("visitor_data") ?: ""
+            visitorDataSessionBound = prefs.getBoolean("visitor_bound", false)
+            poToken = prefs.getRaw("po_token") ?: ""
+            parsed
+        }
     }
 
-    /** Reject old cached lists that predate the ReChord/InnerTubeX client set. */
     private fun accepts(json: ClientsJson): Boolean =
-        json.clients.any { it.name == "WEB_REMIX" }
+        json.clients.any { it.name == "WEB_REMIX" && it.version.isNotBlank() }
 
     suspend fun clients(): List<ClientEntry> {
         val list = load()
-        val all = list.clients.filter { it.name.isNotBlank() }.sortedBy { it.priority }
+        // Skip broken or repeated entries so a resolve never tries the same client twice.
+        val all = list.clients
+            .filter { it.name.isNotBlank() && it.version.isNotBlank() }
+            .sortedBy { it.priority }
+            .distinctBy { it.name to it.version }
         return all.ifEmpty { DefaultClients.list.usable() }
     }
 
@@ -417,10 +417,19 @@ class ClientsJsonStore(
         prefs.putRaw("po_token", poToken)
     }
 
-    /** Fetches clients.json from GitHub raw. Returns true when a new list was stored. */
+    /** One retry for transient network errors; cancellation passes straight through. */
+    private suspend fun <T> retryOnce(block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        delay(750L)
+        block()
+    }
+
     suspend fun refresh(): Boolean {
         return try {
-            val response = http.getOnce("$baseUrl/clients.json", timeoutMs = 15_000L)
+            val response = retryOnce { http.getOnce("$baseUrl/clients.json", timeoutMs = 15_000L) }
             if (!response.isSuccessful) {
                 lastRefreshError = "HTTP ${response.code}"
                 AppLog.error("Updates", "clients.json: HTTP ${response.code}")
@@ -437,6 +446,8 @@ class ClientsJsonStore(
             prefs.setCachedClientsJson(response.text, System.currentTimeMillis())
             lastRefreshError = null
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             lastRefreshError = e.message ?: "Network error"
             AppLog.error("Updates", "Could not refresh clients.json", e)
@@ -447,15 +458,17 @@ class ClientsJsonStore(
     suspend fun fetchRemote(): ClientsJson? = try {
         val response = http.getOnce("$baseUrl/clients.json?t=${System.currentTimeMillis()}", timeoutMs = 15_000L)
         if (response.isSuccessful) DefaultClients.parse(response.text) else null
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         AppLog.error("Tools", "Could not check clients.json", e)
         null
     }
 
     suspend fun setVisitorData(value: String) {
+        load()
         if (value.isBlank() || value == visitorData) return
         visitorLock.withLock {
-            // Session-bound ids outrank anonymous ones and must not be overwritten.
             if (visitorDataSessionBound && visitorData.isNotBlank()) return@withLock
             if (value != visitorData) {
                 visitorData = value
@@ -464,32 +477,31 @@ class ClientsJsonStore(
         }
     }
 
-    /** Adopts the signed-in music.youtube.com shell's visitor id, bound to that session. */
     suspend fun adoptSessionVisitorData(value: String) {
         if (value.isBlank()) return
+        load()
         visitorLock.withLock {
             if (value != visitorData) {
                 visitorData = value
                 prefs.putRaw("visitor_data", value)
             }
             visitorDataSessionBound = true
+            prefs.putBoolean("visitor_bound", true)
         }
     }
 
     suspend fun clearVisitorData() {
+        load()
         visitorLock.withLock {
             visitorData = ""
             visitorDataSessionBound = false
             prefs.putRaw("visitor_data", "")
+            prefs.putBoolean("visitor_bound", false)
         }
     }
 
-    /**
-     * Mint/refresh a visitorData id from YouTube's service-worker bootstrap.
-     * A player request with no visitorData looks sessionless and triggers
-     * LOGIN_REQUIRED / "not a bot" or silent 403 on media reads.
-     */
     suspend fun ensureVisitorData(refresh: Boolean = false): String {
+        load()
         if (!refresh && visitorData.isNotBlank()) return visitorData
         return visitorLock.withLock {
             if (!refresh && visitorData.isNotBlank()) return@withLock visitorData
@@ -499,6 +511,7 @@ class ClientsJsonStore(
                     visitorData = minted
                     visitorDataSessionBound = false
                     prefs.putRaw("visitor_data", minted)
+                    prefs.putBoolean("visitor_bound", false)
                     AppLog.error("YouTube API", "VisitorData ${if (refresh) "refreshed" else "minted"}")
                 }
             }
@@ -517,27 +530,34 @@ class ClientsJsonStore(
             "User-Agent" to PlayerClient.WEB_USER_AGENT
         )
         for (url in endpoints) {
-            val value = runCatching {
+            val value = try {
                 val resp = http.getOnce(url, headers = headers, timeoutMs = 12_000L, withCookies = false)
-                if (!resp.isSuccessful) return@runCatching null
-                extractVisitorData(resp.text)
-            }.getOrNull()
+                if (resp.isSuccessful) extractVisitorData(resp.text) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (!value.isNullOrBlank()) return value
         }
         return null
     }
 
     private fun extractVisitorData(body: String): String? {
-        val cleaned = if (body.startsWith("\n")) body.substringAfter("\n") else body.drop(5)
-        VISITOR_DATA_RE.find(cleaned)?.value?.let { return it }
         VISITOR_DATA_RE.find(body)?.value?.let { return it }
-        val obj = Innertube.parse(cleaned) ?: Innertube.parse(body)
-        return obj?.let { findVisitorDataDeep(it) }
+        val start = body.indexOf('[')
+        if (start >= 0) {
+            val slice = body.substring(start)
+            val parsed = Innertube.parse(slice)
+            parsed?.let { findVisitorDataDeep(it) }?.let { return it }
+        }
+        return null
     }
 
     private fun findVisitorDataDeep(element: JsonElement): String? {
         return when (element) {
             is JsonArray -> element.firstNotNullOfOrNull { findVisitorDataDeep(it) }
+            is JsonObject -> element.values.firstNotNullOfOrNull { findVisitorDataDeep(it) }
             is JsonPrimitive -> element.contentOrNull?.takeIf { VISITOR_DATA_RE.matches(it) }
             else -> null
         }

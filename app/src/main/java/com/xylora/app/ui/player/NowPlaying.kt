@@ -5,7 +5,19 @@ import android.graphics.drawable.BitmapDrawable
 import android.media.AudioManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.geometry.Rect
+import com.xylora.app.ui.theme.LocalXyloraGlass
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -97,6 +109,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Shadow
+import coil.size.Precision
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.blur
+import androidx.compose.animation.Crossfade
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.xylora.app.data.lyrics.Lyrics
@@ -152,15 +173,18 @@ class NowPlayingActions(
 private enum class Panel { Art, Lyrics, Queue }
 
 /**
- * ReChord's default now-playing layout: artwork running edge to edge into a
+ * The default now-playing layout: artwork running edge to edge into a
  * backdrop tinted from it, large transport controls, a volume bar, and a
  * three-button dock for lyrics, play together and the queue.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun NowPlaying(state: NowPlayingState, player: Player, actions: NowPlayingActions) {
     var panel by rememberSaveable { mutableStateOf(Panel.Art) }
     val tint by animateColorAsState(rememberArtworkColor(state.artwork), tween(600), label = "tint")
-    val ink = lerp(tint, Color.White, 0.72f)
+    val look = rememberArtworkLook(state.artwork)
+    val ink by animateColorAsState(look.ink, tween(600), label = "ink")
+    val brightness by animateFloatAsState(look.brightness, tween(600), label = "brightness")
     val artScale by animateFloatAsState(
         targetValue = if (state.playing) 1f else 0.86f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 420f),
@@ -174,6 +198,8 @@ fun NowPlaying(state: NowPlayingState, player: Player, actions: NowPlayingAction
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(lerp(tint, Color.Black, 0.35f), lerp(tint, Color.Black, 0.7f))))
     ) {
+        BlurredArtworkBackground(state.artwork, brightness)
+
         val wide = maxWidth > maxHeight
         val artHeight = minOf(maxWidth, maxHeight * 0.5f)
         val wideArtSize = minOf(maxHeight - 72.dp, maxWidth * 0.4f)
@@ -194,7 +220,7 @@ fun NowPlaying(state: NowPlayingState, player: Player, actions: NowPlayingAction
                 )
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     when (panel) {
-                        Panel.Art -> Controls(state, player, actions, ink, compact = true)
+                        Panel.Art -> Controls(state, actions, ink)
                         Panel.Lyrics -> Box(Modifier.weight(1f)) { LyricsView(state, player, actions.seek) }
                         Panel.Queue -> QueueView(state, actions, ink)
                     }
@@ -202,27 +228,73 @@ fun NowPlaying(state: NowPlayingState, player: Player, actions: NowPlayingAction
                 }
             }
         } else {
-            Crossfade(panel == Panel.Art, animationSpec = tween(260), label = "panel") { showingArt ->
-                if (showingArt) {
-                    Box(Modifier.fillMaxSize()) {
-                        Artwork(state.artwork, tint, artHeight, actions)
-                        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-                            Spacer(Modifier.height(artHeight - 12.dp))
-                            Controls(state, player, actions, ink, compact = false) { panel = Panel.Lyrics }
-                            Dock(panel, ink, actions.party) { panel = it }
+            // The cover is one shared element: it shrinks into the thumbnail and zooms back.
+            val motion: FiniteAnimationSpec<Rect> =
+                if (LocalXyloraGlass.current.reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 320f)
+            SharedTransitionLayout(Modifier.fillMaxSize()) {
+                AnimatedContent(
+                    targetState = panel,
+                    // The old screen clears before the new one appears, so their text never overlaps.
+                    transitionSpec = { fadeIn(tween(230, delayMillis = 90)) togetherWith fadeOut(tween(90)) },
+                    // Switching between lyrics and queue keeps the thumbnail where it is.
+                    contentKey = { it == Panel.Art },
+                    label = "panel",
+                ) { shown ->
+                    val cover = Modifier.sharedElement(
+                        rememberSharedContentState("cover"),
+                        this@AnimatedContent,
+                        boundsTransform = { _, _ -> motion },
+                    )
+                    // The controls are shared too: same place on both screens, drawn once while switching.
+                    val deck = Modifier.sharedElement(
+                        rememberSharedContentState("deck"),
+                        this@AnimatedContent,
+                        boundsTransform = { _, _ -> motion },
+                    )
+                    if (shown == Panel.Art) {
+                        Box(Modifier.fillMaxSize()) {
+                            Artwork(state.artwork, artHeight, actions, cover)
+                            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                                Spacer(Modifier.height(artHeight - 12.dp))
+                                Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.SpaceEvenly) {
+                                    TrackOrError(state, actions, ink)
+                                    LyricPeek(state, player, ink) { panel = Panel.Lyrics }
+                                }
+                                Deck(state, actions, ink, panel, deck) { panel = it }
+                            }
                         }
-                    }
-                } else {
-                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        Handle { panel = Panel.Art }
-                        if (panel == Panel.Lyrics) {
-                            TrackRow(state, actions, ink, showArt = true)
-                            Box(Modifier.weight(1f)) { LyricsView(state, player, actions.seek) }
-                        } else {
-                            QueueView(state, actions, ink)
+                    } else {
+                        // Scrolling on through the lyrics hides the controls; scrolling back shows them.
+                        var fullLyrics by remember(shown) { mutableStateOf(false) }
+                        val follow = remember(shown) {
+                            object : NestedScrollConnection {
+                                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                    if (source == NestedScrollSource.UserInput) {
+                                        if (available.y < -4f) fullLyrics = true
+                                        else if (available.y > 4f) fullLyrics = false
+                                    }
+                                    return Offset.Zero
+                                }
+                            }
                         }
-                        MiniTransport(state, actions, ink)
-                        Dock(panel, ink, actions.party) { panel = if (panel == it) Panel.Art else it }
+                        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                            Handle { panel = Panel.Art }
+                            TrackRow(state, actions, ink, showArt = true, cover = cover) { panel = Panel.Art }
+                            if (shown == Panel.Lyrics) {
+                                Box(Modifier.weight(1f).nestedScroll(follow)) { LyricsView(state, player, actions.seek) }
+                                AnimatedVisibility(
+                                    visible = !fullLyrics,
+                                    enter = expandVertically(tween(280)) + fadeIn(tween(280)),
+                                    exit = shrinkVertically(tween(280)) + fadeOut(tween(180)),
+                                ) {
+                                    Deck(state, actions, ink, panel, deck) { panel = if (panel == it) Panel.Art else it }
+                                }
+                            } else {
+                                QueueView(state, actions, ink)
+                                MiniTransport(state, actions, ink)
+                                Dock(panel, ink, actions.party) { panel = if (panel == it) Panel.Art else it }
+                            }
+                        }
                     }
                 }
             }
@@ -271,13 +343,12 @@ private fun Handle(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun Artwork(url: String, tint: Color, height: Dp, actions: NowPlayingActions) {
+private fun Artwork(url: String, height: Dp, actions: NowPlayingActions, cover: Modifier) {
     val next by rememberUpdatedState(actions.next)
     val previous by rememberUpdatedState(actions.previous)
     val back by rememberUpdatedState(actions.back)
-    val bottom = lerp(tint, Color.Black, 0.5f)
     Box(
-        Modifier
+        cover
             .fillMaxWidth()
             .height(height + 24.dp)
             .pointerInput(Unit) {
@@ -301,87 +372,122 @@ private fun Artwork(url: String, tint: Color, height: Dp, actions: NowPlayingAct
             model = url.artworkAt(1080),
             contentDescription = "Artwork",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                // Dissolve the bottom edge so the sharp cover melts into the blurred one.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.verticalGradient(0.62f to Color.Black, 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
         )
-        // Fade the picture into the backdrop so there is no hard edge.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.65f to Color.Transparent, 1f to bottom)))
+        // Keeps the status bar readable on bright covers.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent)))
+    }
+}
+
+/** Controls beside the cover on wide screens. */
+@Composable
+private fun ColumnScope.Controls(state: NowPlayingState, actions: NowPlayingActions, ink: Color) {
+    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.SpaceEvenly) {
+        TrackOrError(state, actions, ink)
+        ProgressBlock(state, actions, ink)
+        TransportRow(state, actions, ink)
     }
 }
 
 @Composable
-private fun ColumnScope.Controls(
+private fun TrackOrError(state: NowPlayingState, actions: NowPlayingActions, ink: Color) {
+    if (state.error != null) {
+        Column(Modifier.padding(horizontal = 32.dp)) {
+            Text("Couldn't play this track", style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Text(state.error, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f), maxLines = 4, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = actions.retry) { Text("Retry", color = ink) }
+        }
+    } else {
+        TrackRow(state, actions, ink, showArt = false)
+    }
+}
+
+/** Progress, transport, volume and dock, pinned to the bottom of the cover and lyrics screens. */
+@Composable
+private fun Deck(
     state: NowPlayingState,
-    player: Player,
     actions: NowPlayingActions,
     ink: Color,
-    compact: Boolean,
-    onLyrics: () -> Unit = {},
+    panel: Panel,
+    modifier: Modifier,
+    onPanel: (Panel) -> Unit,
 ) {
-    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.SpaceEvenly) {
-        if (state.error != null) {
-            Column(Modifier.padding(horizontal = 32.dp)) {
-                Text("Couldn't play this track", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                Text(state.error, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f), maxLines = 4, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = actions.retry) { Text("Retry", color = ink) }
-            }
-        } else {
-            TrackRow(state, actions, ink, showArt = false)
-        }
-
-        if (!compact) LyricPeek(state, player, ink, onLyrics)
-
-        Column(Modifier.padding(horizontal = 32.dp)) {
-            SlimBar(
-                fraction = if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs else 0f,
-                color = ink,
-                onChange = { actions.scrub((it * state.durationMs).toLong()) },
-                onDone = actions.scrubDone,
-            )
-            Box(Modifier.fillMaxWidth()) {
-                val time = MaterialTheme.typography.labelMedium
-                Text(formatDuration((state.positionMs / 1000).toInt()), style = time, color = ink, modifier = Modifier.align(Alignment.CenterStart))
-                Text(
-                    state.playbackError?.let { "Playback error · tap to retry" }
-                        ?: if (state.buffering) "Buffering…" else state.quality,
-                    style = time,
-                    color = ink.copy(alpha = 0.75f),
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.Center).clickable(enabled = state.playbackError != null, onClick = actions.retry),
-                )
-                Text(
-                    if (state.durationMs > 0) formatDuration((state.durationMs / 1000).toInt()) else "--:--",
-                    style = time,
-                    color = ink,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-            }
-        }
-
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ProgressBlock(state, actions, ink)
         TransportRow(state, actions, ink)
-
-        if (!compact) VolumeRow(ink)
+        VolumeRow(ink)
+        Dock(panel, ink, actions.party, onPanel)
     }
 }
 
 @Composable
-private fun TrackRow(state: NowPlayingState, actions: NowPlayingActions, ink: Color, showArt: Boolean) {
+private fun ProgressBlock(state: NowPlayingState, actions: NowPlayingActions, ink: Color) {
+    Column(Modifier.padding(horizontal = 32.dp)) {
+        SlimBar(
+            fraction = if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs else 0f,
+            color = ink,
+            onChange = { actions.scrub((it * state.durationMs).toLong()) },
+            onDone = actions.scrubDone,
+        )
+        Box(Modifier.fillMaxWidth()) {
+            val time = MaterialTheme.typography.labelMedium
+            val timeInk = lerp(ink, Color.White, 0.75f)
+            Text(formatDuration((state.positionMs / 1000).toInt()), style = time, color = timeInk, modifier = Modifier.align(Alignment.CenterStart))
+            Text(
+                state.playbackError?.let { "Playback error · tap to retry" }
+                    ?: if (state.buffering) "Buffering…" else state.quality,
+                style = time,
+                color = ink.copy(alpha = 0.75f),
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.Center).clickable(enabled = state.playbackError != null, onClick = actions.retry),
+            )
+            Text(
+                if (state.durationMs > 0) formatDuration((state.durationMs / 1000).toInt()) else "--:--",
+                style = time,
+                color = timeInk,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(
+    state: NowPlayingState,
+    actions: NowPlayingActions,
+    ink: Color,
+    showArt: Boolean,
+    cover: Modifier = Modifier,
+    onCover: () -> Unit = {},
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showArt) {
             AsyncImage(
-                model = state.artwork,
-                contentDescription = null,
+                // Same picture as the big cover, so nothing reloads mid-flight.
+                model = state.artwork.artworkAt(1080),
+                contentDescription = "Show artwork",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = cover.size(52.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onCover),
             )
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 state.title.ifBlank { "Loading…" },
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.copy(shadow = TextShade),
                 fontWeight = FontWeight.Bold,
                 color = ink,
                 maxLines = 1,
@@ -389,8 +495,8 @@ private fun TrackRow(state: NowPlayingState, actions: NowPlayingActions, ink: Co
             )
             Text(
                 state.artist,
-                style = MaterialTheme.typography.titleMedium,
-                color = ink.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.titleMedium.copy(shadow = TextShade),
+                color = ink.copy(alpha = 0.75f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clickable(onClick = actions.openArtist),
@@ -459,7 +565,7 @@ private fun LyricPeek(state: NowPlayingState, player: Player, ink: Color, onOpen
     }
 }
 
-/** ReChord's rounded bar: thick, no thumb, and thicker while held. */
+/** Rounded bar: thick, no thumb, and thicker while held. */
 @Composable
 private fun SlimBar(fraction: Float, color: Color, onChange: (Float) -> Unit, onDone: () -> Unit) {
     var held by remember { mutableStateOf(false) }
@@ -492,7 +598,7 @@ private fun SlimBar(fraction: Float, color: Color, onChange: (Float) -> Unit, on
 }
 
 @Composable
-private fun VolumeRow(ink: Color) {
+internal fun VolumeRow(ink: Color) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
@@ -506,7 +612,7 @@ private fun VolumeRow(ink: Color) {
         }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = ink, modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = lerp(ink, Color.White, 0.75f), modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             SlimBar(
                 fraction = level,
@@ -519,7 +625,7 @@ private fun VolumeRow(ink: Color) {
                 onDone = { held = false },
             )
         }
-        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = ink, modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = lerp(ink, Color.White, 0.75f), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -530,7 +636,7 @@ private fun Dock(panel: Panel, ink: Color, onParty: () -> Unit, onPanel: (Panel)
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         Chip(Icons.Rounded.FormatQuote, "Lyrics", ink, panel == Panel.Lyrics) { onPanel(Panel.Lyrics) }
-        Chip(Icons.Rounded.Group, "Play together", ink, false, onParty)
+        Chip(Icons.Rounded.Cast, "Audio output", ink, false, onParty)
         Chip(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", ink, panel == Panel.Queue) { onPanel(Panel.Queue) }
     }
 }
@@ -593,6 +699,79 @@ private fun Chip(icon: ImageVector, label: String, ink: Color, active: Boolean, 
 }
 
 /** The artwork's dominant colour, favouring saturated pixels over greys. */
+/** The cover again, heavily blurred, filling the whole player behind everything. */
+@Composable
+private fun BlurredArtworkBackground(url: String, brightness: Float) {
+    val context = LocalContext.current
+    Crossfade(url, animationSpec = tween(600), label = "backdrop") { art ->
+        // A tiny copy stretched full screen is already soft, which covers devices older than Android 12.
+        val request = remember(art) {
+            ImageRequest.Builder(context).data(art.artworkAt(60)).size(32).precision(Precision.EXACT).build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().blur(64.dp),
+        )
+    }
+    // The brighter the cover, the deeper the shade, so pale text stays readable on white artwork.
+    val shade = 0.15f + 0.35f * brightness
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = shade), Color.Black.copy(alpha = shade + 0.15f)))))
+}
+
+private val TextShade = Shadow(color = Color.Black.copy(alpha = 0.45f), offset = Offset(0f, 2f), blurRadius = 8f)
+
+/** [ink] colours the player's text and controls; [brightness] is 0 for a black cover, 1 for a white one. */
+internal data class ArtworkLook(val ink: Color, val brightness: Float)
+
+/**
+ * A soft shade of the cover's main colour. Hues are counted in groups rather than averaged, so a
+ * red and blue cover gives one of the two and not a muddy purple. Grey covers give near white.
+ */
+@Composable
+internal fun rememberArtworkLook(url: String): ArtworkLook {
+    val context = LocalContext.current
+    var look by remember { mutableStateOf(ArtworkLook(Color(0xFFF2F2F2), 0.3f)) }
+    LaunchedEffect(url) {
+        if (url.isBlank()) return@LaunchedEffect
+        val request = ImageRequest.Builder(context).data(url).size(48).allowHardware(false).build()
+        val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
+        val weights = FloatArray(12)
+        val hueX = FloatArray(12)
+        val hueY = FloatArray(12)
+        val saturation = FloatArray(12)
+        var light = 0f
+        val hsv = FloatArray(3)
+        for (x in 0 until bitmap.width) {
+            for (y in 0 until bitmap.height) {
+                val pixel = bitmap.getPixel(x, y)
+                light += Color(pixel).luminance()
+                android.graphics.Color.colorToHSV(pixel, hsv)
+                if (hsv[1] < 0.15f || hsv[2] < 0.2f) continue
+                val group = (hsv[0] / 30f).toInt().coerceIn(0, 11)
+                val weight = hsv[1] * hsv[2]
+                val angle = Math.toRadians(hsv[0].toDouble())
+                weights[group] += weight
+                hueX[group] += kotlin.math.cos(angle).toFloat() * weight
+                hueY[group] += kotlin.math.sin(angle).toFloat() * weight
+                saturation[group] += hsv[1] * weight
+            }
+        }
+        val pixels = (bitmap.width * bitmap.height).coerceAtLeast(1)
+        val top = weights.indices.maxByOrNull { weights[it] } ?: 0
+        val ink = if (weights[top] < pixels * 0.02f) {
+            Color(0xFFF2F2F2)
+        } else {
+            val hue = (Math.toDegrees(kotlin.math.atan2(hueY[top], hueX[top]).toDouble()).toFloat() + 360f) % 360f
+            val soft = (saturation[top] / weights[top] * 0.55f).coerceIn(0.25f, 0.6f)
+            Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, soft, 0.96f)))
+        }
+        look = ArtworkLook(ink, light / pixels)
+    }
+    return look
+}
+
 @Composable
 internal fun rememberArtworkColor(url: String): Color {
     val context = LocalContext.current

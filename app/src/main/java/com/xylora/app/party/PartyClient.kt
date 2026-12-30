@@ -1,9 +1,17 @@
 package com.xylora.app.party
 
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -31,8 +40,8 @@ import okio.ByteString.Companion.toByteString
 import java.util.concurrent.TimeUnit
 
 /**
- * Play together: the client half of ReChord's Listen Together protocol, so
- * Vitreo talks to the same party server. It holds membership, the socket and
+ * Play together: the client half of the Listen Together protocol.
+ * It holds membership, the socket and
  * the clock; [PartySync] is what applies it to the player.
  */
 object PartyClient {
@@ -71,6 +80,9 @@ object PartyClient {
         val controlsLocked: Boolean get() = inParty && hostOnlyControl && you?.isHost != true
     }
 
+    private const val INITIAL_BACKOFF_MS = 500L
+    private const val MAX_BACKOFF_MS = 6_000L
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val clock = ServerClock()
@@ -85,13 +97,49 @@ object PartyClient {
     private var token: String? = null
     @Volatile private var socket: WebSocket? = null
     private var loop: Job? = null
+    private var appContext: Context? = null
+    private var networkWatcher: ConnectivityManager.NetworkCallback? = null
+    /** Woken up the moment the network comes back, so reconnects don't sit out the full backoff. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    fun init(base: OkHttpClient) {
+    /** [context] lets the client keep the connection alive in the background and reconnect
+     * the instant the network returns; both are optional but strongly recommended. */
+    fun init(base: OkHttpClient, context: Context? = null) {
         http = base.newBuilder()
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
             .build()
+        if (context != null && appContext == null) {
+            appContext = context.applicationContext
+            watchNetwork()
+        }
+    }
+
+    private fun watchNetwork() {
+        val ctx = appContext ?: return
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { wake.trySend(Unit) }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    ) wake.trySend(Unit)
+                }
+            }
+            cm.registerNetworkCallback(
+                NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+                callback,
+            )
+            networkWatcher = callback
+        }
+    }
+
+    /** Keeps the app in a party even once it's backgrounded, instead of the socket dying silently. */
+    private fun startKeepAlive() {
+        val ctx = appContext ?: return
+        runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, PartyConnectionService::class.java)) }
     }
 
     /** `https://host`, from whatever was typed; blank when nothing usable was. */
@@ -171,6 +219,7 @@ object PartyClient {
             clock.reset()
             _state.value = State(code = membership.code, you = membership.you).apply(membership.party)
             connect()
+            startKeepAlive()
         }.onFailure { failure ->
             _state.value = State(error = failure.message ?: "Couldn't reach the server.")
         }
@@ -217,6 +266,13 @@ object PartyClient {
     fun setHostOnly(enabled: Boolean) = control("setHostOnlyControl") { put("enabled", enabled) }
     fun kick(memberId: String) = control("kick") { put("memberId", memberId) }
 
+    /** Replaces the up-next list. Applied here first, so quick taps build on each other. */
+    fun updateQueue(tracks: List<PartyTrack>) {
+        if (!_state.value.live || _state.value.controlsLocked) return
+        _state.update { it.copy(queue = it.queue.copy(items = tracks)) }
+        setQueue(tracks, -1)
+    }
+
     private fun control(action: String, extra: JsonObjectBuilder.() -> Unit) {
         send(buildJsonObject {
             put("type", "control")
@@ -234,18 +290,19 @@ object PartyClient {
     private fun connect() {
         loop?.cancel()
         loop = scope.launch {
-            var backoff = 1_000L
+            var backoff = INITIAL_BACKOFF_MS
             var pings = 0
             while (token != null) {
                 if (socket == null) {
                     open()
                     pings = 0
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(20_000L)
+                    // Waits out the backoff, but a reconnect fires the instant the network returns.
+                    withTimeoutOrNull(backoff) { wake.receive() }
+                    backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
                     continue
                 }
                 if (_state.value.live) {
-                    backoff = 1_000L
+                    backoff = INITIAL_BACKOFF_MS
                     send(buildJsonObject {
                         put("type", "ping")
                         put("clientMs", clock.nowMs())

@@ -35,7 +35,7 @@ import com.xylora.app.domain.formatDuration
 import com.xylora.app.ui.components.EmptyState
 import com.xylora.app.ui.components.ScreenHeader
 import com.xylora.app.ui.components.VideoRow
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import kotlinx.coroutines.launch
@@ -46,7 +46,7 @@ fun HistoryScreen(
     onOpenVideo: (String) -> Unit,
     onBack: (() -> Unit)?
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     val history by graph.db.watchProgressDao().observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -95,7 +95,7 @@ fun HistoryScreen(
 
 @Composable
 private fun HistoryRow(row: WatchProgressEntity, onClick: () -> Unit, onRemove: () -> Unit) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val fraction = if (row.durationMs > 0) (row.positionMs.toFloat() / row.durationMs).coerceIn(0f, 1f) else 0f
     val status = when {
         fraction >= 0.95f -> "Played"

@@ -63,7 +63,7 @@ import com.xylora.app.ui.components.LoadingRow
 import com.xylora.app.ui.components.ScreenHeader
 import com.xylora.app.ui.components.Thumbnail
 import com.xylora.app.ui.components.VideoRow
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -76,13 +76,13 @@ fun PlaylistScreen(
     onOpenVideo: (String, List<VideoItem>) -> Unit,
     onBack: () -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     val isWatchLater = playlistId == "@watchlater"
     val isLocal = playlistId.startsWith("local:")
 
     val videos = remember { mutableStateListOf<VideoItem>() }
-    var title by remember { mutableStateOf(if (isWatchLater) "Watch later" else if (isLocal) "Playlist" else "Playlist") }
+    var title by remember { mutableStateOf(if (isWatchLater) "Listen later" else if (isLocal) "Playlist" else "Playlist") }
     var channelName by remember { mutableStateOf(if (isWatchLater) "Saved by you" else "") }
     var cover by remember { mutableStateOf("") }
     var nextToken by remember { mutableStateOf<Any?>(null) }
@@ -328,7 +328,7 @@ fun PlaylistScreen(
                                         videos.removeAll { it.id == item.id }
                                     }
                                 }) {
-                                    Icon(androidx.compose.material.icons.Icons.Rounded.Close, contentDescription = "Remove from Watch later", tint = VPalette.TextSecondary)
+                                    Icon(androidx.compose.material.icons.Icons.Rounded.Close, contentDescription = "Remove from Listen later", tint = VPalette.TextSecondary)
                                 }
                             })
                         )

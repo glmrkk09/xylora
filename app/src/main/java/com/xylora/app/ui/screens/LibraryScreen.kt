@@ -54,7 +54,7 @@ import com.xylora.app.ui.components.EmptyState
 import com.xylora.app.ui.components.PlaylistCardRow
 import com.xylora.app.ui.components.ScreenHeader
 import com.xylora.app.ui.components.VideoRow
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import com.xylora.app.ui.theme.glass
@@ -71,7 +71,7 @@ fun LibraryScreen(
     onOpenWatchHistory: () -> Unit,
     onOpenChannel: (String) -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     val continueWatching by graph.db.watchProgressDao().observeContinueWatching().collectAsStateWithLifecycle(initialValue = emptyList())
     val watchLater by graph.db.libraryDao().observeWatchLater().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -158,7 +158,7 @@ fun LibraryScreen(
                 )
                 QuickTile(
                     icon = Icons.Rounded.Schedule,
-                    title = "Watch later",
+                    title = "Listen later",
                     subtitle = "${watchLater.size} tracks",
                     modifier = Modifier.weight(1f),
                     onClick = { onOpenPlaylist("@watchlater") }
@@ -252,14 +252,14 @@ fun LibraryScreen(
             }
         }
 
-        // Watch later preview
+        // Listen later preview
         if (watchLater.isNotEmpty()) {
             item(key = "wl-header") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionTitleText("Watch later", accent.primary, Modifier.weight(1f))
+                    SectionTitleText("Listen later", accent.primary, Modifier.weight(1f))
                     Text(
                         "See all",
                         style = MaterialTheme.typography.labelMedium,
@@ -278,7 +278,7 @@ fun LibraryScreen(
                 )
                 VideoRow(item = item, onClick = { onOpenVideo(item.id) }, trailing = {
                         androidx.compose.material3.IconButton(onClick = { scope.launch { graph.db.libraryDao().deleteWatchLater(item.id) } }) {
-                            Icon(androidx.compose.material.icons.Icons.Rounded.Close, contentDescription = "Remove from Watch later", tint = VPalette.TextSecondary)
+                            Icon(androidx.compose.material.icons.Icons.Rounded.Close, contentDescription = "Remove from Listen later", tint = VPalette.TextSecondary)
                         }
                     })
             }
@@ -360,7 +360,7 @@ private fun QuickTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     Box(
         modifier = modifier.glass(VShapes.Large).clickable(onClick = onClick)
     ) {
@@ -382,7 +382,7 @@ private fun QuickTile(
 
 @Composable
 private fun ContinueRow(row: WatchProgressEntity, onClick: () -> Unit, onRemove: () -> Unit) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val item = VideoItem(
         id = row.videoId,
         title = row.title.ifBlank { "Video ${row.videoId}" },
@@ -441,7 +441,7 @@ private fun LocalPlaylistRow(playlist: PlaylistEntity, onClick: () -> Unit) {
             modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(VPalette.SurfaceHigh),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = LocalVitreoAccent.current.primary, modifier = Modifier.size(28.dp))
+            Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = LocalXyloraAccent.current.primary, modifier = Modifier.size(28.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

@@ -27,6 +27,9 @@ import kotlinx.coroutines.launch
 import androidx.media3.datasource.cronet.CronetDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -54,7 +57,7 @@ object ExoBuilder {
     private var playerInstance: ExoPlayer? = null
 
     private val httpExecutor = Executors.newCachedThreadPool { r ->
-        Thread(r, "vitreo-exo-http").apply { isDaemon = true }
+        Thread(r, "xylora-exo-http").apply { isDaemon = true }
     }
 
     fun simpleCache(context: Context): SimpleCache {
@@ -81,7 +84,19 @@ object ExoBuilder {
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 60_000, 1_000, 2_500)
                 .build()
-            val exo = ExoPlayer.Builder(app)
+            val renderers = object : DefaultRenderersFactory(app) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink =
+                    DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .setAudioProcessors(arrayOf(EightDAudioProcessor()))
+                        .build()
+            }
+            val exo = ExoPlayer.Builder(app, renderers)
                 .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
                 .setHandleAudioBecomingNoisy(true)
                 .setLoadControl(loadControl)
@@ -96,6 +111,9 @@ object ExoBuilder {
     }
 
     fun playerOrNull(): ExoPlayer? = playerInstance
+
+    /** Where each streamed song's sound comes from, for lyric videos. */
+    val audioSources = java.util.concurrent.ConcurrentHashMap<String, Pair<Uri, DataSource.Factory>>()
 
     /** What the lock screen and notification show. */
     fun metadata(info: StreamInfo): androidx.media3.common.MediaMetadata =
@@ -191,6 +209,8 @@ object ExoBuilder {
 
         val video: VideoStream? = pickVideo(info, cap)
         val audio = info.bestAudio()
+        val sound = audio?.let { it.url to it.headers } ?: info.bestMuxedFor(cap)?.let { it.url to it.headers }
+        sound?.let { (url, extra) -> audioSources[info.videoId] = Uri.parse(url) to cachedFactory(context, http, headersFor(extra)) }
 
         fun videoItem(stream: VideoStream): MediaItem {
             val mime = if (stream.mimeType.contains("webm", true)) MimeTypes.VIDEO_WEBM else MimeTypes.VIDEO_MP4

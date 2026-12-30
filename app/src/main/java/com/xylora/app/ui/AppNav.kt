@@ -20,11 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
@@ -71,6 +72,7 @@ import com.xylora.app.di.AppGraph
 import kotlinx.coroutines.launch
 import com.xylora.app.ui.components.GLASS_EDGE_COLOR
 import com.xylora.app.ui.components.GLASS_EDGE_WIDTH
+import com.xylora.app.ui.components.AnnouncementGate
 import com.xylora.app.ui.components.GlassMotion
 import com.xylora.app.ui.components.Haptic
 import com.xylora.app.ui.components.LocalAppBackdrop
@@ -78,6 +80,7 @@ import com.xylora.app.ui.components.LocalLiquidGlassEnabled
 import com.xylora.app.ui.components.MessageHost
 import com.xylora.app.ui.components.MiniPlayer
 import com.xylora.app.ui.components.MiniPlayerState
+import com.xylora.app.ui.components.RotationAlertHost
 import com.xylora.app.ui.components.ToolsUpdatePrompt
 import com.xylora.app.ui.components.backdrop.backdrops.layerBackdrop
 import com.xylora.app.ui.components.backdrop.backdrops.rememberLayerBackdrop
@@ -96,9 +99,9 @@ import com.xylora.app.ui.screens.PartyScreen
 import com.xylora.app.ui.screens.SearchScreen
 import com.xylora.app.ui.screens.SettingsScreen
 import com.xylora.app.ui.screens.SubscriptionsScreen
-import com.xylora.app.ui.theme.LocalVitreoGlass
+import com.xylora.app.ui.theme.LocalXyloraGlass
 import com.xylora.app.ui.theme.VPalette
-import com.xylora.app.ui.theme.VitreoTheme
+import com.xylora.app.ui.theme.XyloraTheme
 import com.xylora.app.update.AppUpdater
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -130,8 +133,17 @@ private val TABS = listOf(
     TabItem(Routes.HOME, "Home", Icons.Rounded.Home),
     TabItem(Routes.ACCOUNT, "Profile", Icons.Rounded.Person),
     TabItem(Routes.LIBRARY, "Library", Icons.Rounded.LibraryMusic),
-    TabItem(Routes.DOWNLOADS, "Downloads", Icons.Rounded.Download)
+    TabItem(Routes.PARTY, "Room", Icons.Rounded.Group)
 )
+
+/** Switches bottom-bar tabs, keeping each tab's own back stack. */
+private fun NavHostController.openTab(route: String) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
 
 private const val PILL_INSET_DP = 4
 private const val NAV_GUTTER_DP = 19
@@ -152,14 +164,17 @@ fun AppRoot(
         initialValue = initialSettings,
         lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     )
-    VitreoTheme(settings) {
+    XyloraTheme(settings) {
         val navController = rememberNavController()
         val backStack by navController.currentBackStackEntryAsState()
         val rawRoute = backStack?.destination?.route ?: Routes.HOME
         val currentRoute = rawRoute.substringBefore("?")
         val tabs = TABS
         val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }.let { if (it < 0) -1 else it }
-        val showBottomBar = selectedIndex >= 0
+        // A room opened from the player sits on top of it, so it gets a back arrow instead of the bar.
+        val roomOverPlayer = currentRoute == Routes.PARTY &&
+            navController.previousBackStackEntry?.destination?.route == Routes.PLAYER
+        val showBottomBar = selectedIndex >= 0 && !roomOverPlayer
 
         val windowBackground = MaterialTheme.colorScheme.background
         val paintBackdrop: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = remember(windowBackground) {
@@ -205,7 +220,7 @@ fun AppRoot(
                 text = { androidx.compose.material3.Text("Party code ${found.code}\n${found.server}") },
                 confirmButton = {
                     androidx.compose.material3.TextButton(onClick = {
-                        navController.navigate(Routes.PARTY) { launchSingleTop = true }
+                        navController.openTab(Routes.PARTY)
                         inviteScope.launch {
                             // Clear after joining starts: clearing removes this dialog and its scope.
                             val id = graph.prefs.partyUserId()
@@ -244,7 +259,8 @@ fun AppRoot(
         LaunchedEffect(settings.installPromptShown) {
             if (settings.installPromptShown) showPermissionDialog = false
         }
-        if (showPermissionDialog) {
+        val announcing = com.xylora.app.update.Announcements.state.collectAsStateWithLifecycle().value.current != null
+        if (showPermissionDialog && !announcing) {
             val context = androidx.compose.ui.platform.LocalContext.current
             AlertDialog(
                 onDismissRequest = {
@@ -284,7 +300,7 @@ fun AppRoot(
             LocalLiquidGlassEnabled provides liquidGlassEnabled,
             LocalAppBackdrop provides appBackdrop,
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(windowBackground)) {
+            Box(modifier = Modifier.fillMaxSize().background(windowBackground).then(rememberPrankModifier())) {
                 // The content layer is what floating glass surfaces sample from.
                 Box(
                     modifier = Modifier
@@ -292,7 +308,7 @@ fun AppRoot(
                         .layerBackdrop(appBackdrop, frozen = { GlassMotion.scroll.frozen() })
                         .padding(bottom = if (showBottomBar) 96.dp else 0.dp)
                 ) {
-                    VitreoNavHost(
+                    XyloraNavHost(
                         graph = graph,
                         navController = navController,
                         modifier = Modifier.fillMaxSize()
@@ -301,8 +317,10 @@ fun AppRoot(
 
                 ToolsUpdatePrompt(
                     graph = graph,
-                    allowed = !showPermissionDialog && currentRoute != Routes.PLAYER
+                    allowed = !announcing && !showPermissionDialog && currentRoute != Routes.PLAYER
                 )
+
+                AnnouncementGate()
 
                 val mini = MiniPlayerState.videoId
                 Column(
@@ -314,22 +332,36 @@ fun AppRoot(
                         .padding(bottom = NAV_LIFT_DP.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (mini != null && currentRoute != Routes.PLAYER) {
-                        MiniPlayer(
-                            graph = graph,
-                            videoId = mini,
-                            onOpen = { navController.navigate(Routes.player(mini)) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = mini != null && currentRoute != Routes.PLAYER,
+                        enter = androidx.compose.animation.fadeIn(tween(220, delayMillis = 200)),
+                        exit = androidx.compose.animation.fadeOut(tween(120)),
+                    ) {
+                        if (mini != null) {
+                            MiniPlayer(
+                                graph = graph,
+                                videoId = mini,
+                                onOpen = { navController.navigate(Routes.player(mini)) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                     if (showBottomBar) {
-                        VitreoBottomBar(
+                        XyloraBottomBar(
                             navController = navController,
                             tabs = tabs,
                             selectedIndex = selectedIndex
                         )
                     }
                 }
+
+                RotationAlertHost(
+                    alerts = graph.rotator.alerts,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
 
                 MessageHost(
                     messages = graph.messages.messages,
@@ -358,7 +390,7 @@ private fun partyTrack(graph: AppGraph, player: androidx.media3.common.Player): 
 }
 
 @Composable
-private fun VitreoBottomBar(
+private fun XyloraBottomBar(
     navController: NavHostController,
     tabs: List<TabItem>,
     selectedIndex: Int,
@@ -367,7 +399,7 @@ private fun VitreoBottomBar(
     val haptics = rememberHaptics()
     val density = LocalDensity.current
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val reducedMotion = LocalVitreoGlass.current.reducedMotion
+    val reducedMotion = LocalXyloraGlass.current.reducedMotion
     val spec = if (reducedMotion) androidx.compose.animation.core.snap<Float>() else spring(dampingRatio = 0.72f, stiffness = 320f)
 
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
@@ -379,11 +411,7 @@ private fun VitreoBottomBar(
         if (tab != null && index != selectedIndex) {
             haptics.play(Haptic.Select)
             GlassMotion.nav.moved()
-            navController.navigate(tab.route) {
-                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
+            navController.openTab(tab.route)
         }
     }
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
@@ -500,165 +528,219 @@ private fun VitreoBottomBar(
     }
 }
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun VitreoNavHost(graph: AppGraph, navController: NavHostController, modifier: Modifier = Modifier) {
-    NavHost(
-        navController = navController,
-        startDestination = Routes.HOME,
-        modifier = modifier,
-        enterTransition = { androidx.compose.animation.fadeIn(tween(180)) },
-        exitTransition = { androidx.compose.animation.fadeOut(tween(140)) },
-        popEnterTransition = { androidx.compose.animation.fadeIn(tween(180)) },
-        popExitTransition = { androidx.compose.animation.fadeOut(tween(140)) }
-    ) {
-        composable(Routes.HOME) {
-            HomeScreen(
-                graph = graph,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onOpenSearch = { query ->
-                    navController.navigate(Routes.SEARCH + "?q=${android.net.Uri.encode(query)}") {
-                        launchSingleTop = true
-                    }
+private fun XyloraNavHost(graph: AppGraph, navController: NavHostController, modifier: Modifier = Modifier) {
+    val still = com.xylora.app.ui.theme.LocalXyloraGlass.current.reducedMotion
+    // The player grows out of the mini player's cover, bottom left, and shrinks back into it.
+    val corner = androidx.compose.ui.graphics.TransformOrigin(0.12f, 0.86f)
+    val ease = tween<Float>(360, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+    val grow = if (still) androidx.compose.animation.fadeIn(tween(180)) else
+        androidx.compose.animation.scaleIn(ease, initialScale = 0.12f, transformOrigin = corner) +
+            androidx.compose.animation.fadeIn(tween(200))
+    val shrink = if (still) androidx.compose.animation.fadeOut(tween(140)) else
+        androidx.compose.animation.scaleOut(ease, targetScale = 0.12f, transformOrigin = corner) +
+            androidx.compose.animation.fadeOut(tween(220, delayMillis = 140))
+    SharedTransitionWrapper(modifier, still) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            modifier = Modifier.fillMaxSize(),
+            // Search fades in more slowly, so the search box can be seen moving up.
+            enterTransition = {
+                val search = targetState.destination.route?.startsWith(Routes.SEARCH) == true
+                androidx.compose.animation.fadeIn(tween(if (search) 320 else 180))
+            },
+            // The screen underneath stays visible while the player moves over it.
+            exitTransition = {
+                if (targetState.destination.route == Routes.PLAYER) androidx.compose.animation.fadeOut(tween(360), targetAlpha = 0.5f)
+                else androidx.compose.animation.fadeOut(tween(140))
+            },
+            popEnterTransition = {
+                if (initialState.destination.route == Routes.PLAYER) androidx.compose.animation.fadeIn(tween(360), initialAlpha = 0.5f)
+                else androidx.compose.animation.fadeIn(tween(180))
+            },
+            popExitTransition = { androidx.compose.animation.fadeOut(tween(140)) }
+        ) {
+            composable(Routes.HOME) {
+                CompositionLocalProvider(com.xylora.app.ui.components.LocalScreenScope provides this@composable) {
+                    HomeScreen(
+                        graph = graph,
+                        onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                        onOpenSearch = { query ->
+                            navController.navigate(Routes.SEARCH + "?q=${android.net.Uri.encode(query)}") {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+                    )
+                }
+            }
+            composable(
+                route = Routes.SEARCH + "?q={q}",
+                arguments = listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })
+            ) { entry ->
+                CompositionLocalProvider(com.xylora.app.ui.components.LocalScreenScope provides this@composable) {
+                    val initialQuery = entry.arguments?.getString("q").orEmpty()
+                    val asTab = initialQuery.isBlank()
+                    SearchScreen(
+                        graph = graph,
+                        initialQuery = initialQuery,
+                        onBack = { navController.popBackStack() },
+                        onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                        onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) },
+                        onOpenPlaylist = { id -> if (id.isNotBlank()) navController.navigate(Routes.playlist(id)) },
+                        showBack = !asTab
+                    )
+                }
+            }
+            composable(Routes.HISTORY) {
+                HistoryScreen(
+                    graph = graph,
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.SUBSCRIPTIONS) {
+                SubscriptionsScreen(
+                    graph = graph,
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                    onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) },
+                    onDiscover = { navController.navigate(Routes.SEARCH) }
+                )
+            }
+            composable(Routes.LIBRARY) {
+                LibraryScreen(
+                    graph = graph,
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                    onOpenPlaylist = { id -> navController.navigate(Routes.playlist(id)) },
+                    onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
+                    onOpenDeviceMusic = { navController.navigate(Routes.DEVICE) },
+                    onOpenWatchHistory = { navController.navigate(Routes.HISTORY) { launchSingleTop = true } },
+                    onOpenHistory = {
+                        navController.navigate(Routes.SEARCH + "?q=") { launchSingleTop = true }
+                    },
+                    onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) }
+                )
+            }
+            composable(Routes.DOWNLOADS) {
+                DownloadsScreen(
+                    graph = graph,
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.ACCOUNT) {
+                AccountScreen(
+                    graph = graph,
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
+                    onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
+                    onOpenSubscriptions = { navController.navigate(Routes.SUBSCRIPTIONS) },
+                    onOpenParty = { navController.openTab(Routes.PARTY) },
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) }
+                )
+            }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    graph = graph,
+                    onBack = { navController.popBackStack() },
+                    onOpenErrorLog = { navController.navigate(Routes.ERRORS) },
+                    onOpenAccount = { navController.navigate(Routes.ACCOUNT) { launchSingleTop = true } },
+                    onOpenParty = { navController.navigate(Routes.PARTY) { launchSingleTop = true } }
+                )
+            }
+            composable(Routes.DEVICE) {
+                com.xylora.app.ui.screens.DeviceMusicScreen(
+                    graph = graph,
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.PARTY) { entry ->
+                val fromPlayer = remember(entry) {
+                    navController.previousBackStackEntry?.destination?.route == Routes.PLAYER
+                }
+                PartyScreen(
+                    graph = graph,
+                    onBack = if (fromPlayer) ({ navController.popBackStack(); Unit }) else null,
+                )
+            }
+            composable(Routes.ERRORS) {
+                ErrorLogScreen(onBack = { navController.popBackStack() })
+            }
+            composable(
+                route = Routes.CHANNEL,
+                arguments = listOf(navArgument("channelId") { type = NavType.StringType })
+            ) { entry ->
+                val channelId = entry.arguments?.getString("channelId").orEmpty()
+                ChannelScreen(
+                    graph = graph,
+                    channelId = channelId,
+                    onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
+                    onOpenPlaylist = { id -> if (id.isNotBlank()) navController.navigate(Routes.playlist(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = Routes.PLAYLIST,
+                arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
+            ) { entry ->
+                val playlistId = entry.arguments?.getString("playlistId").orEmpty()
+                PlaylistScreen(
+                    graph = graph,
+                    playlistId = playlistId,
+                    onOpenVideo = { id, videos ->
+                        com.xylora.app.playback.PlayQueue.items = videos
+                        navController.navigate(Routes.player(id))
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = Routes.PLAYER,
+                arguments = listOf(navArgument("videoId") { type = NavType.StringType }),
+                // One song replacing another only cross-fades.
+                enterTransition = {
+                    if (initialState.destination.route == Routes.PLAYER) androidx.compose.animation.fadeIn(tween(180)) else grow
                 },
-                onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) }
-            )
+                popExitTransition = { shrink }
+            ) { entry ->
+                val videoId = entry.arguments?.getString("videoId").orEmpty()
+                PlayerScreen(
+                    graph = graph,
+                    videoId = videoId,
+                    onBack = {
+                        if (!navController.popBackStack()) {
+                            navController.navigate(Routes.HOME) { popUpTo(0) }
+                        }
+                    },
+                    onOpenVideo = { id ->
+                        navController.navigate(Routes.player(id)) {
+                            popUpTo(Routes.PLAYER) { inclusive = true }
+                        }
+                    },
+                    onOpenChannel = { id ->
+                        if (id.isNotBlank()) navController.navigate(Routes.channel(id))
+                    },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenParty = { navController.navigate(Routes.PARTY) { launchSingleTop = true } }
+                )
+            }
         }
-        composable(
-            route = Routes.SEARCH + "?q={q}",
-            arguments = listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })
-        ) { entry ->
-            val initialQuery = entry.arguments?.getString("q").orEmpty()
-            val asTab = initialQuery.isBlank()
-            SearchScreen(
-                graph = graph,
-                initialQuery = initialQuery,
-                onBack = { navController.popBackStack() },
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) },
-                onOpenPlaylist = { id -> if (id.isNotBlank()) navController.navigate(Routes.playlist(id)) },
-                showBack = !asTab
-            )
-        }
-        composable(Routes.HISTORY) {
-            HistoryScreen(
-                graph = graph,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(Routes.SUBSCRIPTIONS) {
-            SubscriptionsScreen(
-                graph = graph,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) },
-                onDiscover = { navController.navigate(Routes.SEARCH) }
-            )
-        }
-        composable(Routes.LIBRARY) {
-            LibraryScreen(
-                graph = graph,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onOpenPlaylist = { id -> navController.navigate(Routes.playlist(id)) },
-                onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
-                onOpenDeviceMusic = { navController.navigate(Routes.DEVICE) },
-                onOpenWatchHistory = { navController.navigate(Routes.HISTORY) { launchSingleTop = true } },
-                onOpenHistory = {
-                    navController.navigate(Routes.SEARCH + "?q=") { launchSingleTop = true }
-                },
-                onOpenChannel = { id -> if (id.isNotBlank()) navController.navigate(Routes.channel(id)) }
-            )
-        }
-        composable(Routes.DOWNLOADS) {
-            DownloadsScreen(
-                graph = graph,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(Routes.ACCOUNT) {
-            AccountScreen(
-                graph = graph,
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
-                onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
-                onOpenSubscriptions = { navController.navigate(Routes.SUBSCRIPTIONS) },
-                onOpenParty = { navController.navigate(Routes.PARTY) },
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) }
-            )
-        }
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                graph = graph,
-                onBack = { navController.popBackStack() },
-                onOpenErrorLog = { navController.navigate(Routes.ERRORS) }
-            )
-        }
-        composable(Routes.DEVICE) {
-            com.xylora.app.ui.screens.DeviceMusicScreen(
-                graph = graph,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable(Routes.PARTY) {
-            PartyScreen(graph = graph, onBack = { navController.popBackStack() })
-        }
-        composable(Routes.ERRORS) {
-            ErrorLogScreen(onBack = { navController.popBackStack() })
-        }
-        composable(
-            route = Routes.CHANNEL,
-            arguments = listOf(navArgument("channelId") { type = NavType.StringType })
-        ) { entry ->
-            val channelId = entry.arguments?.getString("channelId").orEmpty()
-            ChannelScreen(
-                graph = graph,
-                channelId = channelId,
-                onOpenVideo = { id -> navController.navigate(Routes.player(id)) },
-                onOpenPlaylist = { id -> if (id.isNotBlank()) navController.navigate(Routes.playlist(id)) },
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(
-            route = Routes.PLAYLIST,
-            arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
-        ) { entry ->
-            val playlistId = entry.arguments?.getString("playlistId").orEmpty()
-            PlaylistScreen(
-                graph = graph,
-                playlistId = playlistId,
-                onOpenVideo = { id, videos ->
-                    com.xylora.app.playback.PlayQueue.items = videos
-                    navController.navigate(Routes.player(id))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(
-            route = Routes.PLAYER,
-            arguments = listOf(navArgument("videoId") { type = NavType.StringType })
-        ) { entry ->
-            val videoId = entry.arguments?.getString("videoId").orEmpty()
-            PlayerScreen(
-                graph = graph,
-                videoId = videoId,
-                onBack = {
-                    if (!navController.popBackStack()) {
-                        navController.navigate(Routes.HOME) { popUpTo(0) }
-                    }
-                },
-                onOpenVideo = { id ->
-                    navController.navigate(Routes.player(id)) {
-                        popUpTo(Routes.PLAYER) { inclusive = true }
-                    }
-                },
-                onOpenChannel = { id ->
-                    if (id.isNotBlank()) navController.navigate(Routes.channel(id))
-                },
-                onOpenParty = { navController.navigate(Routes.PARTY) { launchSingleTop = true } }
-            )
-        }
+    }
+}
+
+/** Lets elements such as the search box move between screens. */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedTransitionWrapper(modifier: Modifier, still: Boolean, content: @Composable () -> Unit) {
+    androidx.compose.animation.SharedTransitionLayout(modifier) {
+        CompositionLocalProvider(
+            com.xylora.app.ui.components.LocalSharedScope provides if (still) null else this,
+            content = content,
+        )
     }
 }

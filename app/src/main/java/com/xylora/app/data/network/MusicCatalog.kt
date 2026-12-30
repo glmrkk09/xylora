@@ -24,7 +24,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * The YouTube Music catalogue: everything Vitreo lists comes from here, so
+ * The YouTube Music catalogue: everything Xylora lists comes from here, so
  * browsing only ever shows music. Stream links are still resolved elsewhere.
  */
 class MusicCatalog(private val client: OkHttpClient) {

@@ -16,7 +16,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import kotlin.math.absoluteValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -62,14 +62,15 @@ private fun List<ListenEntity>.top(key: (ListenEntity) -> String) =
 
 @Composable
 fun ReplaySection(graph: AppGraph, onOpenVideo: (String) -> Unit) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val haptics = LocalHapticFeedback.current
     val all by graph.db.listenDao().observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     var period by rememberSaveable { mutableIntStateOf(3) }
     val (label, days) = PERIODS[period]
     val events = remember(all, period) {
         val from = if (days == 0L) 0L else System.currentTimeMillis() - days * 86_400_000L
-        all.filter { it.startedAt >= from }
+        // Quick skips are logged for recommendations but aren't counted as plays.
+        all.filter { it.startedAt >= from && it.listenedMs >= 10_000L }
     }
     val songs = remember(events) { events.top { it.videoId } }
     val artist = remember(events) { events.filter { it.artist.isNotBlank() }.top { it.artist }.firstOrNull() }
@@ -177,7 +178,7 @@ private fun Modifier.enter(index: Int): Modifier {
 
 @Composable
 private fun ReplayCard(value: String, label: String, footer: String, since: String, modifier: Modifier) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val glow by rememberInfiniteTransition(label = "glow").animateFloat(
         0f, 1f, infiniteRepeatable(tween(6000), RepeatMode.Reverse), label = "drift"
     )

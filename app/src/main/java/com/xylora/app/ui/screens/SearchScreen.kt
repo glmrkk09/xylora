@@ -1,5 +1,6 @@
 package com.xylora.app.ui.screens
 
+import com.xylora.app.ui.components.sharedSearchBar
 import com.xylora.app.AppLog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,7 +85,7 @@ import com.xylora.app.ui.components.LoadingRow
 import com.xylora.app.ui.components.Thumbnail
 import com.xylora.app.ui.components.VideoCard
 import androidx.compose.material3.TextButton
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import kotlinx.coroutines.delay
@@ -101,7 +102,7 @@ fun SearchScreen(
     onOpenPlaylist: (String) -> Unit,
     showBack: Boolean = true
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -258,6 +259,7 @@ fun SearchScreen(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .sharedSearchBar()
                     .clip(RoundedCornerShape(18.dp))
                     .background(VPalette.SurfaceElevated)
                     .border(1.dp, if (fieldFocused) accent.primary else VPalette.Outline, RoundedCornerShape(18.dp))

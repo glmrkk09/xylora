@@ -8,8 +8,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Identity a signed-in Google cookie actually acts as, read from the music.youtube.com shell
- * (ReChord SessionScope port).
+ * Identity a signed-in Google cookie actually acts as, read from the music.youtube.com shell.
  *
  * A cookie jar can hold several Google accounts and brand channels. The web client resolves which
  * one is meant from its page config and sends `onBehalfOfUser` / `X-Goog-PageId` on every request.
@@ -53,7 +52,7 @@ class YouTubeSession(
 
     /**
      * Installs the identity captured from the live music.youtube.com page in the
-     * sign-in WebView (ReChord CapturedSession parity). The shell fetch is skipped
+     * sign-in WebView. The shell fetch is skipped
      * until the next explicit refresh, so the selected channel is preserved.
      */
     fun installCaptured(captured: CapturedSession) {

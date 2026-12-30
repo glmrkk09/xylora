@@ -83,10 +83,14 @@ object LinkRecovery : Player.Listener {
             val ctx = appContext ?: return
             val graph = AppGraph.from(ctx)
             if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+                // A refused link is usually that client's fault, not the IP's: bench the
+                // client and keep the connection instead of switching to a public proxy.
                 graph.resolver.onRefused(current.info)
-                graph.rotator.onBan("stream HTTP error")
             } else if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
                 graph.rotator.onTransportFailure()
+            }
+            if (error.errorCode != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || !graph.rotator.reroutes()) {
+                graph.rotator.alert("Playback error", "", "Retrying the stream…")
             }
             recover(current, error.errorCodeName)
         }

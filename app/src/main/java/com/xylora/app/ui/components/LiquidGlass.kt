@@ -32,7 +32,7 @@ import com.xylora.app.ui.components.backdrop.highlight.Highlight
 import com.xylora.app.ui.components.backdrop.highlight.HighlightElement
 import com.xylora.app.ui.components.backdrop.internal.ShapeProvider
 import com.xylora.app.ui.components.backdrop.shadow.Shadow
-import com.xylora.app.ui.theme.LocalVitreoGlass
+import com.xylora.app.ui.theme.LocalXyloraGlass
 
 /** Whether the liquid glass nav bar is turned on. */
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
@@ -112,7 +112,7 @@ fun Modifier.liquidGlass(
     surfaceTint: Color? = null,
 ): Modifier {
     if (!isGlassSupported()) return this
-    val glassSettings = LocalVitreoGlass.current
+    val glassSettings = LocalXyloraGlass.current
     if (!glassSettings.liquidGlass) {
         return background(MaterialTheme.colorScheme.surface, shape)
             .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)

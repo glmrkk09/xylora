@@ -65,7 +65,7 @@ import com.xylora.app.di.AppGraph
 import com.xylora.app.ui.components.ProfileAvatar
 import com.xylora.app.ui.components.liquidGlassRim
 import com.xylora.app.ui.components.ScreenHeader
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import com.xylora.app.ui.theme.glass
@@ -84,7 +84,7 @@ fun AccountScreen(
     onOpenParty: () -> Unit,
     onOpenVideo: (String) -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     val settings by graph.prefs.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val subs by graph.db.subscriptionDao().observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -290,9 +290,9 @@ fun AccountScreen(
                 MenuDivider()
                 MenuItem(Icons.Rounded.Group, "Play together", "Listen in sync with friends") { onOpenParty() }
                 MenuDivider()
-                MenuItem(Icons.Rounded.VideoLibrary, "Library", "History, playlists, watch later") { onOpenLibrary() }
+                MenuItem(Icons.Rounded.VideoLibrary, "Library", "History, playlists, listen later") { onOpenLibrary() }
                 MenuDivider()
-                MenuItem(Icons.Rounded.Schedule, "Watch later", "Saved for another listen") { onOpenLibrary() }
+                MenuItem(Icons.Rounded.Schedule, "Listen later", "Saved for another listen") { onOpenLibrary() }
                 MenuDivider()
                 MenuItem(Icons.Rounded.Subscriptions, "Subscribed artists", "${subs.size} channels") { onOpenSubscriptions() }
                 MenuDivider()
@@ -358,7 +358,7 @@ fun AccountScreen(
                 Icon(Icons.Rounded.Info, contentDescription = null, tint = VPalette.TextTertiary, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "Xylora • native Compose build • ${BuildConfig.REPO_SLUG}",
+                    "Xylora • native Compose build • ${BuildConfig.REPO_SLUG.substringBefore('/')}/Xylora",
                     style = MaterialTheme.typography.labelSmall,
                     color = VPalette.TextTertiary,
                     maxLines = 1,
@@ -395,7 +395,7 @@ fun AccountScreen(
 
 @Composable
 private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     Column(
         modifier = modifier.glass(VShapes.Large).liquidGlassRim(VShapes.Large).padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -407,7 +407,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun MenuItem(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically

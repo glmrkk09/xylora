@@ -6,7 +6,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val vitreoRepo = (project.findProperty("vitreoRepo") as String?) ?: "glmrkk09/Vitreo"
+val xyloraRepo = (project.findProperty("xyloraRepo") as String?) ?: "glmrkk09/Xylora"
 val extractorVersion = "v0.27.1"
 
 android {
@@ -20,12 +20,12 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "UPDATE_BASE_URL", "\"https://raw.githubusercontent.com/$vitreoRepo/main\"")
-        buildConfigField("String", "PARTY_SERVER", "\"${project.findProperty("partyServer") ?: ""}\"")
+        buildConfigField("String", "UPDATE_BASE_URL", "\"https://raw.githubusercontent.com/$xyloraRepo/main\"")
+        buildConfigField("String", "PARTY_SERVER", "\"${project.findProperty("partyServer") ?: "https://xylora-party.jxsyed-vfx.workers.dev"}\"")
         buildConfigField("int", "ENGINE_API", "3")
         buildConfigField("String", "EXTRACTOR_VERSION", "\"$extractorVersion\"")
-        buildConfigField("String", "REPO_SLUG", "\"$vitreoRepo\"")
-        buildConfigField("String", "RELEASES_URL", "\"https://github.com/$vitreoRepo/releases/latest\"")
+        buildConfigField("String", "REPO_SLUG", "\"$xyloraRepo\"")
+        buildConfigField("String", "RELEASES_URL", "\"https://github.com/$xyloraRepo/releases/latest\"")
     }
 
     signingConfigs {
@@ -142,7 +142,7 @@ dependencies {
     implementation("org.chromium.net:cronet-embedded:119.6045.31")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Stream resolution, as ReChord does it. Ktor is held at InnerTubeX's version.
+    // Stream resolution. Ktor is held at InnerTubeX's version.
     implementation("com.github.MetrolistGroup.innertubex:innertubex-android:v0.13.2")
     implementation("io.ktor:ktor-client-core:3.6.0")
     implementation("io.ktor:ktor-client-okhttp:3.6.0")

@@ -17,6 +17,7 @@ import com.xylora.app.domain.VideoItem
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
@@ -66,6 +67,7 @@ class VideoRepository(
         val listening = party.inParty && party.you?.isHost != true
         val sameArtist = async { if (listening) emptyList() else artistSongs(knownArtist) }
         val radio = async { catalog.radio(videoId) }
+        val taste = taste()
         val info = early.remove(videoId)?.takeIf { it.fresh() }?.job?.await()
             ?: resolver.resolve(videoId)
         if (info == null) {
@@ -86,7 +88,11 @@ class VideoRepository(
         val byArtist = sameArtist.await().ifEmpty {
             if (!listening && knownArtist.isBlank()) artistSongs(filled.channelName) else emptyList()
         }
-        val next = taste().rank(current, fromRadio, byArtist)
+        // A song we didn't suggest was picked by the listener, so it starts a new session.
+        val mix = session?.takeIf { videoId == it.seed.id || videoId in it.offered }
+            ?: Session(current, fromRadio).also { session = it }
+        val next = taste.rank(current, fromRadio, byArtist, mix.seed, mix.radio)
+        mix.offered.addAll(next.map { it.id })
         rememberAll(next)
         remember(
             VideoItem(
@@ -104,15 +110,48 @@ class VideoRepository(
         filled.copy(related = next)
     }
 
+    private class Session(val seed: VideoItem, val radio: List<VideoItem>) {
+        val offered: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
+
+    @Volatile
+    private var session: Session? = null
+
+    private val radios = ConcurrentHashMap<String, Pair<Long, List<VideoItem>>>()
+
+    /** Songs close to the ones you play most, taken in turns from each radio. */
+    private suspend fun favouriteRadios(taste: Taste): List<VideoItem> = coroutineScope {
+        val lists = taste.favouriteSongs(2).map { seed ->
+            async {
+                radios[seed]?.takeIf { System.currentTimeMillis() - it.first < RADIO_MS }?.second
+                    ?: catalog.radio(seed).take(15).also {
+                        if (it.isNotEmpty()) radios[seed] = System.currentTimeMillis() to it
+                    }
+            }
+        }.awaitAll()
+        (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+            .distinctBy { it.id }
+    }
+
     private suspend fun artistSongs(artist: String): List<VideoItem> {
         val name = Taste.credits(artist).firstOrNull() ?: return emptyList()
         return runCatching { catalog.search(name, SearchFilter.VIDEOS, null)?.videos }.getOrNull().orEmpty()
     }
 
     private suspend fun taste(): Taste {
-        val plays = db.listenDao().recent(TASTE_HISTORY).map { Play(it.videoId, it.artist, it.startedAt, it.listenedMs) }
-        val liked = db.libraryDao().getPlaylistVideos(LIKED_ID).map { it.channelName }
-        return Taste(plays, liked, System.currentTimeMillis())
+        val lengths = db.watchProgressDao().observeAll().first().associate { it.videoId to it.durationMs }
+        val plays = db.listenDao().recent(TASTE_HISTORY).map {
+            Play(it.videoId, it.artist, it.startedAt, it.listenedMs, lengths[it.videoId] ?: 0L)
+        }
+        val library = db.libraryDao()
+        val liked = library.getPlaylistVideos(LIKED_ID)
+        val saved = library.observePlaylists().first().filter { it.id != LIKED_ID }
+            .flatMap { library.getPlaylistVideos(it.id) }.map { it.channelName } +
+            library.getWatchLater().map { it.channelName }
+        return Taste(
+            plays, liked.map { it.channelName }, System.currentTimeMillis(),
+            liked.map { it.videoId }, saved,
+        )
     }
 
     /** Stream info that includes video, for downloads. Playback only asks for audio. */
@@ -141,7 +180,14 @@ class VideoRepository(
         } ?: return null
         // Signed in: the account's own YouTube Music picks lead the personal feed.
         val mine = if (personal && token == null) accountPicks?.invoke().orEmpty() else emptyList()
-        val result = if (mine.isEmpty()) page else page.copy(videos = (mine + page.videos).distinctBy { it.id })
+        // New-to-you songs from your favourites' radios, alternated with the searches.
+        val close = if (personal && token == null) {
+            val taste = taste()
+            favouriteRadios(taste).filter { taste.fresh(it.id) }
+        } else emptyList()
+        val blended = (0 until maxOf(close.size, page.videos.size))
+            .flatMap { listOfNotNull(close.getOrNull(it), page.videos.getOrNull(it)) }
+        val result = page.copy(videos = (mine + blended).distinctBy { it.id })
         rememberAll(result.videos)
         return result
     }
@@ -170,12 +216,15 @@ class VideoRepository(
     }
 
     private suspend fun personalRequests(): List<FeedRequest> {
-        val artists = taste().topArtists(3)
+        val taste = taste()
+        val artists = taste.topArtists(3)
         val searches = feedSearches().take(2)
         if (artists.isEmpty() && searches.isEmpty()) return emptyList()
         val favourites = artists.mapIndexed { index, artist -> FeedRequest(artist, if (index == 0) 3 else 2) }
         val discovery = listOf("For You", "Pop", "Hip-Hop", "Electronic").random()
-        return favourites + searches.map { FeedRequest(it, 1) } + FeedRequest(categoryQuery(discovery), 1)
+        // A random genre only while there is no favourite song to branch out from.
+        val random = if (taste.favouriteSongs(1).isEmpty()) listOf(FeedRequest(categoryQuery(discovery), 1)) else emptyList()
+        return favourites + searches.map { FeedRequest(it, 1) } + random
     }
 
     suspend fun suggestions(query: String): List<String> = resolver.suggestions(query)
@@ -295,6 +344,7 @@ class VideoRepository(
     companion object {
         private const val FEED_SEARCH_LIMIT = 4
         private const val TASTE_HISTORY = 500
+        private const val RADIO_MS = 30 * 60_000L
 
         /** Music-only discovery chips shown on Home. */
         val CATEGORIES = listOf(

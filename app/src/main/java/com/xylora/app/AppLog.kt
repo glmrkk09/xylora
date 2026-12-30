@@ -25,7 +25,7 @@ object AppLog {
     private val URL_QUERY = Regex("""(https?://[^\s?"']+)\?[^\s"']+""")
 
     private val lock = Any()
-    private val writer = Executors.newSingleThreadExecutor { Thread(it, "vitreo-log").apply { isDaemon = true } }
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "xylora-log").apply { isDaemon = true } }
     private var file: File? = null
 
     private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())

@@ -2,6 +2,41 @@ package com.xylora.app.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import com.xylora.app.ui.player.LyricShare
+import com.xylora.app.ui.player.LyricShareSheet
+import android.media.audiofx.AudioEffect
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.PlaybackParameters
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import com.xylora.app.ui.components.ScrimEnter
+import com.xylora.app.ui.components.ScrimExit
+import com.xylora.app.ui.components.bouncyMenu
+import com.xylora.app.ui.components.bouncySheet
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import com.xylora.app.ui.components.LocalAppBackdrop
+import com.xylora.app.ui.components.liquidGlass
+import com.xylora.app.ui.components.isGlassSupported
+import com.xylora.app.ui.components.backdrop.backdrops.layerBackdrop
+import com.xylora.app.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,7 +110,7 @@ import com.xylora.app.playback.PlaybackService
 import com.xylora.app.playback.ProgressTracker
 import com.xylora.app.ui.components.GlassMotion
 import com.xylora.app.ui.components.MiniPlayerState
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +140,8 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onOpenVideo: (String) -> Unit,
     onOpenChannel: (String) -> Unit,
-    onOpenParty: () -> Unit
+    onOpenParty: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -130,6 +166,7 @@ fun PlayerScreen(
     
     
     var showMore by remember(videoId) { mutableStateOf(false) }
+    var showOutput by remember(videoId) { mutableStateOf(false) }
     var repeatOne by remember { mutableStateOf(settings.loopVideo) }
     var shuffle by remember { mutableStateOf(PlaybackControls.shuffle) }
 
@@ -168,6 +205,9 @@ fun PlayerScreen(
         }
     }
 
+    // Remember the loaded song, so reopening the player shows it at once.
+    LaunchedEffect(info) { info?.let { PlaybackControls.current = it } }
+
     // ---------- Resolve and play (audio-only) ----------
     LaunchedEffect(videoId, reloadKey) {
         MiniPlayerState.videoId = null
@@ -181,7 +221,7 @@ fun PlayerScreen(
             player.clearMediaItems()
         }
         val known = PlaybackControls.current?.takeIf { it.videoId == videoId && player.hasLoaded(videoId) }
-        if (known != null && known.source != OFFLINE_SOURCE) {
+        if (known != null && reloadKey == 0 && (known.source != OFFLINE_SOURCE || known.related.isNotEmpty())) {
             info = known
             related = known.related.filter { it.id != videoId && !it.isShort }
             loading = false
@@ -194,6 +234,8 @@ fun PlayerScreen(
         ended = false
         info = null
         related = emptyList()
+        // The last song's suggestions must not be queued after this one.
+        PlaybackControls.related = emptyList()
         lyrics = null
         lyricsLineIndex = -1
 
@@ -468,7 +510,7 @@ fun PlayerScreen(
                 val dao = graph.db.libraryDao()
                 if (savedWatchLater) {
                     dao.deleteWatchLater(v.videoId)
-                    graph.messages.emit("Removed from Watch later")
+                    graph.messages.emit("Removed from Listen later")
                 } else {
                     dao.upsertWatchLater(
                         WatchLaterEntity(
@@ -481,7 +523,7 @@ fun PlayerScreen(
                             addedAt = System.currentTimeMillis()
                         )
                     )
-                    graph.messages.emit("Added to Watch later")
+                    graph.messages.emit("Added to Listen later")
                 }
             }
         }
@@ -522,77 +564,115 @@ fun PlayerScreen(
     val totalMs = durationMs.takeIf { it > 0 } ?: (info?.durationSec?.times(1000L) ?: 0L)
 
     val upNext = buildList {
+        val room = com.xylora.app.party.PartyClient.state.value
+        if (room.inParty) {
+            room.queue.items.filter { it.videoId != currentVideoId }.forEach {
+                add(VideoItem(id = it.videoId, title = it.title, channelName = it.artist, thumbnailUrl = it.thumbnailUrl.orEmpty()))
+            }
+        }
         val queue = PlayQueue.items
         val index = queue.indexOfFirst { it.id == currentVideoId }
         if (index >= 0) addAll(queue.drop(index + 1))
         addAll(related.filter { it.id != currentVideoId && !it.isShort })
     }.distinctBy { it.id }
 
-    NowPlaying(
-        state = NowPlayingState(
-            title = title,
-            artist = artist,
-            artwork = artwork,
-            source = if (currentVideoId in PlayQueue) "your playlist" else artist,
-            quality = info?.source.orEmpty(),
-            loading = loading,
-            error = error.takeIf { info == null },
-            playbackError = playerError,
-            playing = isPlaying,
-            buffering = buffering,
-            liked = isLiked,
-            shuffle = shuffle,
-            repeatOne = repeatOne,
-            autoplay = settings.autoplayNext,
-            positionMs = if (scrubMs >= 0) scrubMs else positionMs,
-            durationMs = totalMs,
-            lyrics = lyrics,
-            lyricsLoading = lyricsLoading,
-            lyricsEnabled = settings.subtitleEnabled,
-            lineIndex = lyricsLineIndex,
-            upNext = upNext,
-        ),
-        player = player,
-        actions = NowPlayingActions(
-            back = onBack,
-            openArtist = {
-                val id = info?.channelId.orEmpty()
-                if (id.isNotBlank()) onOpenChannel(id)
-            },
-            like = toggleLike,
-            more = { showMore = true },
-            playPause = {
-                GlassMotion.nav.moved()
-                if (player.isPlaying) player.pause() else {
-                    if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
-                    player.play()
-                }
-            },
-            previous = {
-                val last = pickPrevious()
-                if (last != null) onOpenVideo(last) else player.seekTo(0L)
-            },
-            next = { PlaybackControls.background?.invoke() },
-            scrub = { scrubMs = it },
-            scrubDone = {
-                if (scrubMs >= 0) player.seekTo(scrubMs)
-                scrubMs = -1L
-            },
-            seek = { player.seekTo(it) },
-            shuffle = { shuffle = !shuffle },
-            repeat = { repeatOne = !repeatOne },
-            autoplay = { scope.launch { graph.prefs.setAutoplayNext(!settings.autoplayNext) } },
-            pick = { id ->
-                PlaybackControls.history.add(currentVideoId)
-                onOpenVideo(id)
-            },
-            party = onOpenParty,
-            retry = {
-                playerError = null
-                reloadKey++
-            },
-        ),
-    )
+    // The More menu is drawn in this window, so its glass can sample the player behind it.
+    val playerBackdrop = rememberLayerBackdrop()
+    val moreState = remember { MutableTransitionState(false) }.apply { targetState = showMore }
+    val outputState = remember { MutableTransitionState(false) }.apply { targetState = showOutput }
+    val overlayVisible = moreState.currentState || moreState.targetState ||
+        outputState.currentState || outputState.targetState || LyricShare.request != null
+    Box(if (overlayVisible) Modifier.layerBackdrop(playerBackdrop) else Modifier) {
+            NowPlaying(
+                state = NowPlayingState(
+                    title = title,
+                    artist = artist,
+                    artwork = artwork,
+                    source = if (currentVideoId in PlayQueue) "your playlist" else artist,
+                    quality = info?.source.orEmpty(),
+                    loading = loading,
+                    error = error.takeIf { info == null },
+                    playbackError = playerError,
+                    playing = isPlaying,
+                    buffering = buffering,
+                    liked = isLiked,
+                    shuffle = shuffle,
+                    repeatOne = repeatOne,
+                    autoplay = settings.autoplayNext,
+                    positionMs = if (scrubMs >= 0) scrubMs else positionMs,
+                    durationMs = totalMs,
+                    lyrics = lyrics,
+                    lyricsLoading = lyricsLoading,
+                    lyricsEnabled = settings.subtitleEnabled,
+                    lineIndex = lyricsLineIndex,
+                    upNext = upNext,
+                ),
+                player = player,
+                actions = NowPlayingActions(
+                    back = onBack,
+                    openArtist = {
+                        val id = info?.channelId.orEmpty()
+                        if (id.isNotBlank()) onOpenChannel(id)
+                    },
+                    like = toggleLike,
+                    more = { showMore = true },
+                    playPause = {
+                        GlassMotion.nav.moved()
+                        if (player.isPlaying) player.pause() else {
+                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                            player.play()
+                        }
+                    },
+                    previous = {
+                        val last = pickPrevious()
+                        if (last != null) onOpenVideo(last) else player.seekTo(0L)
+                    },
+                    next = { PlaybackControls.background?.invoke() },
+                    scrub = { scrubMs = it },
+                    scrubDone = {
+                        if (scrubMs >= 0) player.seekTo(scrubMs)
+                        scrubMs = -1L
+                    },
+                    seek = { player.seekTo(it) },
+                    shuffle = { shuffle = !shuffle },
+                    repeat = { repeatOne = !repeatOne },
+                    autoplay = { scope.launch { graph.prefs.setAutoplayNext(!settings.autoplayNext) } },
+                    pick = { id ->
+                        PlaybackControls.history.add(currentVideoId)
+                        onOpenVideo(id)
+                    },
+                    party = { showOutput = true },
+                    retry = {
+                        playerError = null
+                        reloadKey++
+                    },
+                ),
+            )
+    }
+
+    AnimatedVisibility(visibleState = outputState, enter = ScrimEnter, exit = ScrimExit) {
+        val motion = bouncySheet()
+        CompositionLocalProvider(LocalAppBackdrop provides playerBackdrop) {
+            OutputSheet(
+                player = player,
+                artwork = artwork,
+                onDismiss = { showOutput = false },
+                onListenTogether = {
+                    showOutput = false
+                    onOpenParty()
+                },
+                onMessage = { scope.launch { graph.messages.emit(it) } },
+                panelModifier = motion,
+            )
+        }
+    }
+
+    DisposableEffect(videoId) { onDispose { LyricShare.request = null } }
+    LyricShare.request?.let { request ->
+        CompositionLocalProvider(LocalAppBackdrop provides playerBackdrop) {
+            LyricShareSheet(request) { LyricShare.request = null }
+        }
+    }
 
     if (showPlaylistDialog) {
         AddToPlaylistDialog(
@@ -606,10 +686,23 @@ fun PlayerScreen(
         )
     }
 
-    if (showMore) {
+    AnimatedVisibility(visibleState = moreState, enter = ScrimEnter, exit = ScrimExit) {
+        val motion = bouncyMenu()
+        CompositionLocalProvider(LocalAppBackdrop provides playerBackdrop) {
         MoreDialog(
+            panelModifier = motion,
+            info = info,
+            player = player,
             savedWatchLater = savedWatchLater,
-            downloadFolder = settings.downloadFolder,
+            onArtist = {
+                showMore = false
+                info?.channelId?.let(onOpenChannel)
+            },
+            onSettings = {
+                showMore = false
+                onOpenSettings()
+            },
+            onMessage = { scope.launch { graph.messages.emit(it) } },
             onDismiss = { showMore = false },
             onWatchLater = {
                 showMore = false
@@ -628,6 +721,7 @@ fun PlayerScreen(
                 share()
             }
         )
+        }
     }
 }
 
@@ -696,54 +790,155 @@ private suspend fun applyAudioSource(
 
 @Composable
 private fun MoreDialog(
+    panelModifier: Modifier,
+    info: StreamInfo?,
+    player: ExoPlayer,
     savedWatchLater: Boolean,
-    downloadFolder: String,
     onDismiss: () -> Unit,
     onWatchLater: () -> Unit,
     onDownload: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onArtist: () -> Unit,
+    onSettings: () -> Unit,
+    onMessage: (String) -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = VPalette.SurfaceElevated,
-        titleContentColor = VPalette.TextPrimary,
-        textContentColor = VPalette.TextSecondary,
-        title = { Text("More") },
-        text = {
-            Column {
-                if (downloadFolder.isNotBlank()) {
-                    Text("Downloads save to the folder chosen in Settings.", style = MaterialTheme.typography.bodySmall, color = VPalette.TextSecondary)
-                    Spacer(Modifier.height(8.dp))
+    var page by remember { mutableStateOf("main") }
+    var speed by remember { mutableStateOf(player.playbackParameters.speed) }
+    var pitch by remember { mutableStateOf(player.playbackParameters.pitch) }
+    val context = LocalContext.current
+    BackHandler { if (page == "main") onDismiss() else page = "main" }
+    val shape = RoundedCornerShape(36.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.25f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(12.dp),
+        contentAlignment = Alignment.TopEnd
+    ) {
+        Column(
+            modifier = panelModifier
+                .fillMaxWidth(0.74f)
+                // Devices without glass support need a solid panel.
+                .then(if (isGlassSupported()) Modifier else Modifier.background(VPalette.SurfaceElevated, shape))
+                .liquidGlass(shape, surfaceTint = Color(0xFF121212).copy(alpha = 0.65f))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+        ) {
+            when (page) {
+                "main" -> {
+                    MoreRow(Icons.Rounded.Equalizer, "Equalizer") {
+                        val panel = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                            .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
+                            .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                            .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                        runCatching { context.startActivity(panel) }
+                            .onFailure { onMessage("This phone has no equalizer app") }
+                        onDismiss()
+                    }
+                    MoreRow(Icons.Rounded.Speed, "Speed & Pitch", value = "${speed}×") { page = "speed" }
+                    MenuDivider()
+                    Column(
+                        Modifier.fillMaxWidth().clip(VShapes.Medium).clickable(onClick = onShare).padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, tint = VPalette.TextPrimary)
+                        Text("Share", color = VPalette.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    MenuDivider()
+                    MoreRow(Icons.Rounded.Download, "Download", onClick = onDownload)
+                    MoreRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", onClick = onAddToPlaylist)
+                    MoreRow(Icons.Rounded.BookmarkAdd, if (savedWatchLater) "Remove from Listen later" else "Listen later", onClick = onWatchLater)
+                    MenuDivider()
+                    if (!info?.channelId.isNullOrBlank()) {
+                        MoreRow(Icons.Rounded.Person, "Open artist", subtitle = info?.channelName, onClick = onArtist)
+                    }
+                    MoreRow(Icons.Rounded.Info, "Song info") { page = "info" }
+                    MenuDivider()
+                    MoreRow(Icons.Rounded.Bedtime, "Sleep timer", value = SleepTimer.minutes.takeIf { it > 0 }?.let { "$it min" }) { page = "sleep" }
+                    MoreRow(Icons.Rounded.Settings, "Settings", onClick = onSettings)
                 }
-                listOf("Download" to onDownload, "Add to playlist" to onAddToPlaylist).forEach { (label, action) ->
-                    Text(
-                        label,
-                        color = VPalette.TextPrimary,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.fillMaxWidth().clip(VShapes.Medium).clickable(onClick = action).padding(vertical = 10.dp),
-                    )
+                "speed" -> {
+                    fun apply() { player.playbackParameters = PlaybackParameters(speed, pitch) }
+                    MenuTitle("Speed")
+                    listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach {
+                        MoreRow(null, "${it}×", value = if (speed == it) "✓" else null) { speed = it; apply() }
+                    }
+                    MenuDivider()
+                    MenuTitle("Pitch")
+                    listOf(0.9f, 1f, 1.1f).forEach {
+                        MoreRow(null, "${it}×", value = if (pitch == it) "✓" else null) { pitch = it; apply() }
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(VShapes.Medium).clickable(onClick = onWatchLater).padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = VPalette.TextPrimary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(if (savedWatchLater) "Remove from Watch later" else "Add to Watch later", color = VPalette.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                "sleep" -> {
+                    MenuTitle("Sleep timer")
+                    listOf(0, 15, 30, 45, 60).forEach {
+                        MoreRow(null, if (it == 0) "Off" else "$it minutes", value = if (SleepTimer.minutes == it) "✓" else null) {
+                            SleepTimer.set(it, player)
+                            onMessage(if (it == 0) "Sleep timer off" else "Music pauses in $it minutes")
+                            onDismiss()
+                        }
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(VShapes.Medium).clickable(onClick = onShare).padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, tint = VPalette.TextPrimary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Share track", color = VPalette.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                else -> {
+                    MenuTitle("Song info")
+                    listOf(
+                        "Title" to info?.title,
+                        "Artist" to info?.channelName,
+                        "Length" to info?.durationSec?.takeIf { it > 0 }?.let { "%d:%02d".format(it / 60, it % 60) },
+                        "Uploaded" to info?.uploadDate,
+                        "Source" to info?.source,
+                    ).forEach { (label, text) ->
+                        if (!text.isNullOrBlank()) MoreRow(null, label, subtitle = text) {}
+                    }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = LocalVitreoAccent.current.primary) } }
-    )
+        }
+    }
+}
+
+private object SleepTimer {
+    var minutes by mutableStateOf(0)
+        private set
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun set(value: Int, player: Player) {
+        handler.removeCallbacksAndMessages(null)
+        minutes = value
+        if (value > 0) handler.postDelayed({ player.pause(); minutes = 0 }, value * 60_000L)
+    }
+}
+
+@Composable
+private fun MenuDivider() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+}
+
+@Composable
+private fun MenuTitle(text: String) {
+    Text(text, color = VPalette.TextSecondary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 6.dp))
+}
+
+@Composable
+private fun MoreRow(icon: ImageVector?, label: String, value: String? = null, subtitle: String? = null, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(VShapes.Medium).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = VPalette.TextPrimary, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(label, color = VPalette.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = VPalette.TextSecondary, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (value != null) Text(value, color = VPalette.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+    }
 }
 
 @Composable
@@ -753,7 +948,7 @@ private fun AddToPlaylistDialog(
     onDismiss: () -> Unit,
     onDone: (String) -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     var newName by remember { mutableStateOf("") }
     val playlists = remember { mutableStateListOf<PlaylistEntity>() }

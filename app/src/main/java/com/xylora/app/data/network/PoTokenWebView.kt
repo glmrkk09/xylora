@@ -39,7 +39,7 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * One loaded BotGuard page inside an Android WebView: runs the challenge, holds an integrity
- * token, and mints PoTokens from it until expired or dead. ReChord PoTokenWebView port.
+ * token, and mints PoTokens from it until expired or dead.
  */
 class PoTokenWebView private constructor(
     context: Context,

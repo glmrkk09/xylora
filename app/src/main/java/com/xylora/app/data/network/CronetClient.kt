@@ -56,7 +56,7 @@ class CronetClient(
     @Volatile
     var rotator: ProxyRotator? = null
     private val executor: Executor = Executors.newCachedThreadPool { r ->
-        Thread(r, "vitreo-cronet").apply { isDaemon = true }
+        Thread(r, "xylora-cronet").apply { isDaemon = true }
     }
 
     /** Supply default headers (User-Agent, Accept-Language) from the active Innertube client. */
@@ -141,7 +141,8 @@ class CronetClient(
         handleBan: Boolean = true
     ): HttpResponse = withContext(Dispatchers.IO) {
         val rot = rotator
-        val maxBanRetries = if (handleBan && rot?.activeSpec() != null) rot.banRetries() else 0
+        // Not activeSpec(): a block on the direct connection must be able to switch the proxy on.
+        val maxBanRetries = if (handleBan) rot?.banRetries() ?: 0 else 0
         var attempt = 0
         while (true) {
             val merged = mergedHeaders(url, headers, withCookies)
@@ -347,14 +348,11 @@ class CronetClient(
         }
 
         override fun read(readObserver: UploadDataSink, byteBuffer: ByteBuffer) {
-            if (offset >= data.size) {
-                readObserver.onReadSucceeded(true)
-                return
-            }
             val count = minOf(byteBuffer.remaining(), data.size - offset)
             byteBuffer.put(data, offset, count)
             offset += count
-            readObserver.onReadSucceeded(offset >= data.size)
+            // The final-chunk flag is for chunked uploads only; with a known length it must be false.
+            readObserver.onReadSucceeded(false)
         }
     }
 

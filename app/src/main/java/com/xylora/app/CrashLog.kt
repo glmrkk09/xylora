@@ -36,7 +36,7 @@ object CrashLog {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val resolver = context.contentResolver
         val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "vitreo_crash_${report.timeMillis}.txt")
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "xylora_crash_${report.timeMillis}.txt")
             put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
         }
         val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return

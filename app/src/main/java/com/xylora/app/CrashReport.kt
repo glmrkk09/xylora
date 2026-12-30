@@ -19,7 +19,7 @@ data class CrashReport(
     val errorMessage: String
         get() = causeLine.substringAfter(": ", "").trim()
 
-    /** First line of Vitreo's own code in the innermost cause, e.g. "HomeScreen.kt, line 120". */
+    /** First line of Xylora's own code in the innermost cause, e.g. "HomeScreen.kt, line 120". */
     val location: String?
         get() {
             val cause = trace.substring(trace.lastIndexOf("Caused by: ").coerceAtLeast(0))

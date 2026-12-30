@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Layer 1: Innertube /player through the ReChord / InnerTubeX client inventory.
+ * Layer 1: Innertube /player through the InnerTubeX client inventory.
  *
  * Walks clients in priority order, mints BotGuard PoTokens for web clients, turns
  * signature/n-obfuscated formats into direct URLs, then probes the best media streams
@@ -168,6 +168,7 @@ class RemoteClientsSource internal constructor(
         governor.recover(seenEpoch, { clients.sessionEpoch() }) {
             if (signedIn) {
                 AppLog.error("Proxy", "Signed-in $reason; refreshing session scope")
+                rotator?.alert("Request blocked", "", "Signed in, refreshing your session")
                 session.refreshScope()
                 runCatching { poTokens?.close() }
                 clients.bumpSessionEpoch()
@@ -201,7 +202,7 @@ class RemoteClientsSource internal constructor(
         runCatching { poTokens?.reset() }
     }
 
-    // ---------- Media probe (ReChord rules) ----------
+    // ---------- Media probe  ----------
 
     private fun verifyMedia(info: StreamInfo): VerifyOutcome {
         var refused = false

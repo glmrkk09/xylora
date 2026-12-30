@@ -17,7 +17,7 @@ import com.xylora.app.di.AppGraph
 import com.xylora.app.party.PartyLink
 import com.xylora.app.ui.AppRoot
 import com.xylora.app.ui.components.CrashCard
-import com.xylora.app.ui.theme.VitreoTheme
+import com.xylora.app.ui.theme.XyloraTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 onDownloadsOpened = { openDownloadsSignal = false }
             )
             crash?.let { report ->
-                VitreoTheme(initialSettings) {
+                XyloraTheme(initialSettings) {
                     CrashCard(report) {
                         CrashLog.clear(this@MainActivity)
                         crash = null
@@ -75,9 +75,14 @@ class MainActivity : ComponentActivity() {
 
     private fun readInvite(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme != "xylora" || data.host != "party") return
-        PartyLink.invite(data.getQueryParameter("server"), data.getQueryParameter("code"), data.getQueryParameter("by"))
-            ?.let { PartyLink.pending.value = it }
+        val invite = when {
+            data.scheme == "xylora" && data.host == "party" ->
+                PartyLink.invite(data.getQueryParameter("server"), data.getQueryParameter("code"), data.getQueryParameter("by"))
+            data.scheme == "https" && data.pathSegments.size == 2 && data.pathSegments[0] == "j" ->
+                PartyLink.invite("https://${data.host}", data.pathSegments[1])
+            else -> null
+        }
+        invite?.let { PartyLink.pending.value = it }
     }
 
     private fun extractVideoId(intent: Intent?): String? {

@@ -2,6 +2,7 @@ package com.xylora.app.ui.screens
 
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
+import com.xylora.app.ui.components.GreetingHeader
 import com.xylora.app.AppLog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -56,14 +65,21 @@ import com.xylora.app.ui.components.EmptyState
 import com.xylora.app.ui.components.SkeletonFeed
 import com.xylora.app.ui.components.UpdateBanner
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import com.xylora.app.ui.components.VitreoLogo
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.components.XyloraLogo
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import com.xylora.app.ui.theme.glass
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+/** The feed as last loaded. Kept while the app is running, so coming back to Home doesn't fetch again. */
+private object HomeFeed {
+    var category = "All"
+    val pages = mutableMapOf<String, Pair<List<VideoItem>, Any?>>()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     graph: AppGraph,
@@ -79,14 +95,16 @@ fun HomeScreen(
         val hidden = settings.hideCategories.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
         listOf("All") + AppGraphCategories.categories.filter { it.lowercase() !in hidden }
     }
-    var selectedCategory by remember { mutableStateOf("All") }
+    var selectedCategory by remember { mutableStateOf(HomeFeed.category) }
     LaunchedEffect(categories) {
         if (selectedCategory !in categories) selectedCategory = "All"
     }
 
-    val videos = remember { mutableStateListOf<VideoItem>() }
-    var nextToken by remember { mutableStateOf<Any?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    // Filled from the cache right away, so the scroll position survives too.
+    val cached = remember { HomeFeed.pages[HomeFeed.category] }
+    val videos = remember { mutableStateListOf<VideoItem>().apply { cached?.let { addAll(it.first) } } }
+    var nextToken by remember { mutableStateOf(cached?.second) }
+    var loading by remember { mutableStateOf(cached == null) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -112,6 +130,7 @@ fun HomeScreen(
             nextToken = page.next
             // Must not suspend: the list isn't on screen until there are videos in it.
             listState.requestScrollToItem(0)
+            if (filtered.isNotEmpty()) HomeFeed.pages[selectedCategory] = filtered to page.next
         } else {
             nextToken = null
             error = "Couldn't load your feed. Check your connection and try again."
@@ -123,6 +142,7 @@ fun HomeScreen(
     suspend fun loadMore() {
         if (loadingMore || loading || nextToken == null) return
         loadingMore = true
+        val category = selectedCategory
         val page = runCatching { graph.repo.feedPage(selectedCategory, nextToken) }
             .onFailure { AppLog.error("Home", "Loading more failed", it) }
             .getOrNull()
@@ -130,6 +150,7 @@ fun HomeScreen(
             val fresh = page.videos.filter { v -> !v.isShort && videos.none { it.id == v.id } }
             videos.addAll(fresh)
             nextToken = page.next
+            HomeFeed.pages[category] = videos.toList() to page.next
         }
         loadingMore = false
     }
@@ -153,8 +174,23 @@ fun HomeScreen(
     }
     val now = NowState(com.xylora.app.ui.components.MiniPlayerState.videoId, playing)
 
+    // Loads once per category. After that only a pull to refresh (or Retry) fetches again.
     LaunchedEffect(selectedCategory, reloadKey) {
-        loadFirst()
+        HomeFeed.category = selectedCategory
+        val saved = HomeFeed.pages[selectedCategory]
+        if (saved == null) {
+            loadFirst()
+        } else {
+            if (videos.toList() != saved.first) {
+                videos.clear()
+                videos.addAll(saved.first)
+                listState.requestScrollToItem(0)
+            }
+            nextToken = saved.second
+            error = null
+            loading = false
+            refreshing = false
+        }
     }
 
     LaunchedEffect(listState, selectedCategory) {
@@ -167,114 +203,132 @@ fun HomeScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                VitreoLogo(size = 30.dp)
-                Spacer(Modifier.weight(1f))
-                IpStatusChip(graph)
-            }
-            val greeting = remember {
-                when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-                    in 5..11 -> "Good morning"
-                    in 12..17 -> "Good afternoon"
-                    else -> "Good evening"
-                }
-            }
-            Text(
-                greeting,
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                color = VPalette.TextPrimary,
-                modifier = Modifier.padding(top = 18.dp, bottom = 14.dp)
-            )
-            SearchPill { onOpenSearch("") }
-        }
-
-        UpdateBanner(onOpenSettings = onOpenSettings)
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(categories) { cat ->
-                CategoryChip(label = cat, selected = cat == selectedCategory, onClick = {
-                    if (cat != selectedCategory) selectedCategory = cat
-                })
-            }
-        }
-
+    // The logo row floats over the feed and fades out below, so there is no solid band cutting it off.
+    val background = MaterialTheme.colorScheme.background
+    val headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 60.dp
+    val refreshState = rememberPullToRefreshState()
+    Box(modifier = Modifier.fillMaxSize().background(background)) {
         PullToRefreshBox(
             isRefreshing = refreshing,
-            onRefresh = { refreshing = true; reloadKey++ },
+            onRefresh = { refreshing = true; HomeFeed.pages.remove(selectedCategory); reloadKey++ },
+            state = refreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = refreshState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight),
+                )
+            },
             modifier = Modifier.fillMaxSize()
         ) {
-        when {
-            loading && videos.isEmpty() -> SkeletonFeed(count = 4)
-            error != null && videos.isEmpty() -> EmptyState(
-                icon = Icons.Rounded.CloudOff,
-                title = "Offline",
-                message = error ?: "",
-                actionLabel = "Retry",
-                onAction = { reloadKey++ }
-            )
-            videos.isEmpty() -> EmptyState(
-                icon = Icons.Rounded.Search,
-                title = "Nothing here yet",
-                message = "No songs found for $selectedCategory. Try another category.\n${com.xylora.app.data.network.LastError.message}",
-                actionLabel = "Refresh",
-                onAction = { reloadKey++ }
-            )
-            else -> LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val songs = videos.distinctBy { it.id }
-                val art = settings.showThumbnails != "never"
-                val picks = songs.drop(1).take(12)
-                val shelf = songs.drop(13).take(10)
-                val rest = songs.drop(23)
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(top = headerHeight, bottom = 24.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            item(key = "greeting") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    // "You" is the placeholder until a name is set.
+                    val name = settings.profileName.trim().takeUnless { it.isEmpty() || it == "You" }
+                    GreetingHeader(name, Modifier.padding(top = 8.dp, bottom = 14.dp))
+                    SearchPill { onOpenSearch("") }
+                }
+            }
 
-                item(key = "featured") {
-                    FeaturedSong(songs.first(), now, art) { onOpenVideo(songs.first().id) }
-                }
-                if (selectedCategory == "All" && recent.isNotEmpty()) {
-                    item(key = "recent") {
-                        SectionHeading("Jump back in")
-                        CoverShelf(recent, now, art, onOpenVideo)
+            item(key = "update-banner") { UpdateBanner(onOpenSettings = onOpenSettings) }
+
+            item(key = "categories") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(categories) { cat ->
+                        CategoryChip(label = cat, selected = cat == selectedCategory, onClick = {
+                            if (cat != selectedCategory) selectedCategory = cat
+                        })
                     }
                 }
-                if (picks.isNotEmpty()) {
-                    item(key = "picks") {
-                        SectionHeading("Quick picks")
-                        QuickPicks(picks, now, art, onOpenVideo)
-                    }
+            }
+
+            when {
+                loading && videos.isEmpty() -> item(key = "skeleton") { SkeletonFeed(count = 4) }
+                error != null && videos.isEmpty() -> item(key = "error") {
+                    EmptyState(
+                        icon = Icons.Rounded.CloudOff,
+                        title = "Offline",
+                        message = error ?: "",
+                        actionLabel = "Retry",
+                        onAction = { reloadKey++ }
+                    )
                 }
-                if (shelf.isNotEmpty()) {
-                    item(key = "shelf") {
-                        SectionHeading(if (selectedCategory == "All") "Top songs" else "$selectedCategory hits")
-                        CoverShelf(shelf, now, art, onOpenVideo)
-                    }
+                videos.isEmpty() -> item(key = "empty") {
+                    EmptyState(
+                        icon = Icons.Rounded.Search,
+                        title = "Nothing here yet",
+                        message = "No songs found for $selectedCategory. Try another category.\n${com.xylora.app.data.network.LastError.message}",
+                        actionLabel = "Refresh",
+                        onAction = { reloadKey++ }
+                    )
                 }
-                if (rest.isNotEmpty()) {
-                    item(key = "more-heading") { SectionHeading("More to play") }
-                    items(rest, key = { "row-" + it.id }) { item ->
-                        SongRow(item, now, art) { onOpenVideo(item.id) }
+                else -> {
+                    val songs = videos.distinctBy { it.id }
+                    val art = settings.showThumbnails != "never"
+                    val picks = songs.drop(1).take(12)
+                    val shelf = songs.drop(13).take(10)
+                    val rest = songs.drop(23)
+
+                    item(key = "featured") {
+                        FeaturedSong(songs.first(), now, art) { onOpenVideo(songs.first().id) }
                     }
-                }
-                if (loadingMore) {
-                    item(key = "loading-more") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text("Loading more…", style = MaterialTheme.typography.bodySmall, color = VPalette.TextTertiary)
+                    if (selectedCategory == "All" && recent.isNotEmpty()) {
+                        item(key = "recent") {
+                            SectionHeading("Jump back in")
+                            CoverShelf(recent, now, art, onOpenVideo)
+                        }
+                    }
+                    if (picks.isNotEmpty()) {
+                        item(key = "picks") {
+                            SectionHeading("Quick picks")
+                            QuickPicks(picks, now, art, onOpenVideo)
+                        }
+                    }
+                    if (shelf.isNotEmpty()) {
+                        item(key = "shelf") {
+                            SectionHeading(if (selectedCategory == "All") "Top songs" else "$selectedCategory hits")
+                            CoverShelf(shelf, now, art, onOpenVideo)
+                        }
+                    }
+                    if (rest.isNotEmpty()) {
+                        item(key = "more-heading") { SectionHeading("More to play") }
+                        items(rest, key = { "row-" + it.id }) { item ->
+                            SongRow(item, now, art) { onOpenVideo(item.id) }
+                        }
+                    }
+                    if (loadingMore) {
+                        item(key = "loading-more") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text("Loading more…", style = MaterialTheme.typography.bodySmall, color = VPalette.TextTertiary)
+                            }
                         }
                     }
                 }
             }
         }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(background.copy(alpha = 0.92f), background.copy(alpha = 0.6f), Color.Transparent)))
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        ) {
+            XyloraLogo(size = 30.dp)
+            Spacer(Modifier.weight(1f))
+            IpStatusChip(graph)
         }
     }
 }

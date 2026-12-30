@@ -1,11 +1,13 @@
-Parts of Vitreo are ported or adapted from ReChord (https://github.com/dabestakoh/ReChord),
+Parts of Xylora are ported or adapted from ReChord (https://github.com/dabestakoh/ReChord),
 a fork of BitChord (https://github.com/kushagrasinghx/BitChord). Both are licensed under
 the GNU General Public License v3.0; see LICENSE.
 
 - app/src/main/java/com/xylora/app/data/lyrics: lyric providers and parsers
 - app/src/main/java/com/xylora/app/party: party protocol, server clock and sync rules
 - app/src/main/java/com/xylora/app/ui/player: now-playing layout
+- app/src/main/java/com/xylora/app/data/network: stream resolution, sessions and PoTokens
+- app/src/main/java/com/xylora/app/ui/screens, ui/theme and di: sign-in flow and palette
 
-If you distribute Vitreo, distribute it and its source under GPL-3.0.
+If you distribute Xylora, distribute it and its source under GPL-3.0.
 
 Player motion, artwork sizing and fallback, and search row styling are copied or adapted from ReChord (https://github.com/dabestakoh/ReChord), a fork of BitChord by Kushagra Singh, GPL-3.0.

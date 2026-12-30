@@ -39,8 +39,8 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopForegroundCompat()
-                stopSelf()
+                runCatching { startActive(activeTitle) }
+                finish(startId)
                 return START_NOT_STICKY
             }
             ACTION_TRACK_DB -> {
@@ -55,8 +55,7 @@ class DownloadService : Service() {
                         kotlinx.coroutines.delay(1200)
                         val remaining = dao.queuedOrActive()
                         if (remaining.none { it.state == com.xylora.app.data.local.DownloadEntity.ACTIVE || it.state == com.xylora.app.data.local.DownloadEntity.QUEUED }) {
-                            stopForegroundCompat()
-                            stopSelf()
+                            kotlinx.coroutines.withContext(Dispatchers.Main) { finish(startId) }
                         }
                     }
                 }
@@ -71,6 +70,15 @@ class DownloadService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun finish(startId: Int) {
+        if (stopSelfResult(startId)) stopForegroundCompat()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForegroundCompat()
+        stopSelf()
     }
 
     private fun startActive(title: String) {

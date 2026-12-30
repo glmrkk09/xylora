@@ -14,9 +14,24 @@ const json = (value, status = 200) =>
   });
 const fail = (status, message) => json({ error: "party", message }, status);
 
+const assetLinks = (env) => {
+  const fingerprints = String(env.CERT_SHA256 ?? "")
+    .split(",")
+    .map((value) => value.replace(/[^0-9a-f]/gi, "").toUpperCase())
+    .filter((value) => value.length === 64)
+    .map((value) => value.match(/../g).join(":"));
+  return json([
+    {
+      relation: ["delegate_permission/common.handle_all_urls"],
+      target: { namespace: "android_app", package_name: PACKAGE, sha256_cert_fingerprints: fingerprints },
+    },
+  ]);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
     const party = (code) => env.PARTY.get(env.PARTY.idFromName(code.toUpperCase()));
 

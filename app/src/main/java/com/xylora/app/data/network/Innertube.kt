@@ -40,7 +40,7 @@ data class PlayerResult(
 }
 
 /**
- * Direct Innertube JSON client (InnerTubeX / ReChord request rules):
+ * Direct Innertube JSON client (InnerTubeX request rules):
  * endpoint/origin routing per client, web client session scope + SAPISIDHASH,
  * visitor-bound player poToken only for TVHTML5_SIMPLY-family clients,
  * NewPipe signature/n deobfuscation, and per-stream PlayerClient media headers.

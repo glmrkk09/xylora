@@ -6,7 +6,7 @@ import kotlin.math.abs
 
 /**
  * Keeps the shared player and the party in step, in both directions. The rules
- * and thresholds follow ReChord's PartySync: drift is only corrected when it is
+ * and thresholds are simple: drift is only corrected when it is
  * real, because a seek is audible.
  *
  * Must run on the main thread, which owns the player.
@@ -42,6 +42,7 @@ object PartySync {
         var readySeq = -1L
         var cooldownUntil = 0L
         var ownSpeed: Float? = null
+        var queued = emptyList<String>()
 
         // The music drops while anyone is talking.
         var normalVolume: Float? = null
@@ -99,6 +100,13 @@ object PartySync {
                 var pause = if (party.inParty) PARTY_TICK_MS else IDLE_TICK_MS
                 duck(party.inParty && PartyVoice.speaking.value.isNotEmpty())
 
+                // A new up-next list means the player must line up a different song.
+                val ids = party.queue.items.map { it.videoId }
+                if (ids != queued) {
+                    queued = ids
+                    com.xylora.app.playback.PlaybackControls.replan?.invoke()
+                }
+
                 if (!party.inParty) {
                     openedSeq = -1L
                     appliedSeq = -1L
@@ -128,6 +136,8 @@ object PartySync {
                         describe()?.let {
                             openedSeq = party.playback.seq + 1
                             PartyClient.setTrack(it, 0L, true)
+                            val left = party.queue.items.filter { queuedSong -> queuedSong.videoId != it.videoId }
+                            if (left.size != party.queue.items.size) PartyClient.updateQueue(left)
                         }
                     } else if (current != track.videoId) {
                         if (!opening && openedSeq < party.playback.seq) {

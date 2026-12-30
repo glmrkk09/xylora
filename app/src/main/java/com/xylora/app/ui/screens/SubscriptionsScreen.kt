@@ -52,7 +52,7 @@ import com.xylora.app.ui.components.EmptyState
 import com.xylora.app.ui.components.LoadingRow
 import com.xylora.app.ui.components.ScreenHeader
 import com.xylora.app.ui.components.VideoRow
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import kotlinx.coroutines.launch
 
@@ -63,7 +63,7 @@ fun SubscriptionsScreen(
     onOpenChannel: (String) -> Unit,
     onDiscover: () -> Unit
 ) {
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     val scope = rememberCoroutineScope()
     val subs by graph.db.subscriptionDao().observeAll().collectAsStateWithLifecycle(initialValue = emptyList<SubscriptionEntity>())
     val videos = remember { mutableStateListOf<VideoItem>() }

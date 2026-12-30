@@ -35,7 +35,7 @@ import com.xylora.app.R
 import com.xylora.app.data.prefs.AppSettings
 
 /**
- * ReChord's black-and-white palette, adapted for Vitreo. Pure black canvas,
+ * The app's black-and-white palette. Pure black canvas,
  * white primary, Apple-style grey steps. `VPalette` keeps its old names so every
  * screen automatically inherits the redesign.
  */
@@ -66,32 +66,32 @@ object VPalette {
 }
 
 @Immutable
-data class VitreoAccent(val primary: Color, val soft: Color, val name: String) {
+data class XyloraAccent(val primary: Color, val soft: Color, val name: String) {
     /** Text and icon color on a solid accent fill: black on light accents, white on dark ones. */
     val onPrimary: Color get() = if (primary.luminance() > 0.35f) Color.Black else Color.White
 }
 
-val LocalVitreoAccent = staticCompositionLocalOf { VitreoAccent(VPalette.Accent, VPalette.AccentSoft, "white") }
+val LocalXyloraAccent = staticCompositionLocalOf { XyloraAccent(VPalette.Accent, VPalette.AccentSoft, "white") }
 
-fun accentFor(name: String): VitreoAccent = when (name.lowercase()) {
-    "blue" -> VitreoAccent(Color(0xFF0A84FF), Color(0x290A84FF), "blue")
-    "violet" -> VitreoAccent(Color(0xFFBF5AF2), Color(0x29BF5AF2), "violet")
-    "green" -> VitreoAccent(Color(0xFF30D158), Color(0x2930D158), "green")
-    "orange" -> VitreoAccent(Color(0xFFFF9F0A), Color(0x29FF9F0A), "orange")
-    "pink" -> VitreoAccent(Color(0xFFFF375F), Color(0x29FF375F), "pink")
-    else -> VitreoAccent(VPalette.Accent, VPalette.AccentSoft, "white")
+fun accentFor(name: String): XyloraAccent = when (name.lowercase()) {
+    "blue" -> XyloraAccent(Color(0xFF0A84FF), Color(0x290A84FF), "blue")
+    "violet" -> XyloraAccent(Color(0xFFBF5AF2), Color(0x29BF5AF2), "violet")
+    "green" -> XyloraAccent(Color(0xFF30D158), Color(0x2930D158), "green")
+    "orange" -> XyloraAccent(Color(0xFFFF9F0A), Color(0x29FF9F0A), "orange")
+    "pink" -> XyloraAccent(Color(0xFFFF375F), Color(0x29FF375F), "pink")
+    else -> XyloraAccent(VPalette.Accent, VPalette.AccentSoft, "white")
 }
 
 /** Runtime glass preference snapshot, provided from the root theme. */
 @Immutable
-data class VitreoGlassSettings(
+data class XyloraGlassSettings(
     val liquidGlass: Boolean = true,
     val glassPerformance: Boolean = false,
     val reduceDynamicBlur: Boolean = false,
     val reducedMotion: Boolean = false,
 )
 
-val LocalVitreoGlass = staticCompositionLocalOf { VitreoGlassSettings() }
+val LocalXyloraGlass = staticCompositionLocalOf { XyloraGlassSettings() }
 
 object VShapes {
     val Small = RoundedCornerShape(10.dp)
@@ -204,11 +204,11 @@ private val AmoledColors = DarkColors.copy(
 )
 
 @Composable
-fun VitreoTheme(settings: AppSettings? = null, content: @Composable () -> Unit) {
+fun XyloraTheme(settings: AppSettings? = null, content: @Composable () -> Unit) {
     val accent = accentFor(settings?.themeAccent ?: "white")
     val dark = true
     val scheme = if (settings?.amoled == true) AmoledColors else DarkColors
-    val glass = VitreoGlassSettings(
+    val glass = XyloraGlassSettings(
         liquidGlass = settings?.liquidGlass ?: true,
         glassPerformance = settings?.glassPerformance ?: false,
         reduceDynamicBlur = settings?.reduceDynamicBlur ?: false,
@@ -224,14 +224,14 @@ fun VitreoTheme(settings: AppSettings? = null, content: @Composable () -> Unit) 
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
-            // ReChord dark theme is always white glyphs on black.
+            // The dark theme is always white glyphs on black.
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !dark
             WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !dark
         }
     }
     CompositionLocalProvider(
-        LocalVitreoAccent provides accent,
-        LocalVitreoGlass provides glass,
+        LocalXyloraAccent provides accent,
+        LocalXyloraGlass provides glass,
     ) {
         MaterialTheme(
             colorScheme = scheme,

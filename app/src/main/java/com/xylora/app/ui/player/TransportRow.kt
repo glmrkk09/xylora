@@ -28,7 +28,7 @@ internal fun rememberIsForeground(): Boolean {
     return state.isAtLeast(Lifecycle.State.STARTED)
 }
 
-/** Previous, play/pause and next with ReChord's conveyor skip and morphing glyph. */
+/** Previous, play/pause and next with a conveyor skip and morphing glyph. */
 @Composable
 internal fun TransportRow(state: NowPlayingState, actions: NowPlayingActions, ink: Color) {
     val resolver = LocalContext.current.contentResolver

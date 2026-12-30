@@ -41,7 +41,7 @@ internal open class QuietWebChromeClient : WebChromeClient() {
 }
 
 /**
- * In-app Google sign-in for YouTube Music and the channel switcher (ReChord port).
+ * In-app Google sign-in for YouTube Music and the channel switcher.
  *
  * [WebSessionMode.SIGN_IN] loads the standard Google login with
  * `continue=music.youtube.com`. When Google redirects back to music.youtube.com
@@ -66,11 +66,13 @@ fun YtMusicLoginScreen(
     captureRequest: Int = 0,
     onCaptureUnavailable: () -> Unit = {},
     onPageReady: (Boolean) -> Unit = {},
+    onLoading: (Boolean) -> Unit = {},
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
+    val currentOnLoading by rememberUpdatedState(onLoading)
 
     LaunchedEffect(captureRequest) {
         if (captureRequest == 0) return@LaunchedEffect
@@ -82,9 +84,7 @@ fun YtMusicLoginScreen(
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { context ->
-            if (mode == WebSessionMode.SIGN_IN) {
-                BrowserSession.clearGoogleCookies()
-            } else {
+            if (mode != WebSessionMode.SIGN_IN) {
                 initialCookie?.takeIf { it.isNotBlank() }?.let(BrowserSession::installGoogleCookies)
             }
             WebView(context).apply {
@@ -105,7 +105,12 @@ fun YtMusicLoginScreen(
                 }
                 webChromeClient = QuietWebChromeClient()
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        currentOnLoading(true)
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        currentOnLoading(false)
                         // Reaching the Music origin only enables confirmation.
                         // A multi-channel login can still be waiting for the
                         // listener to choose an identity on this page.
@@ -117,7 +122,12 @@ fun YtMusicLoginScreen(
                     }
                 }
                 webView = this
-                loadUrl(if (mode == WebSessionMode.SIGN_IN) GOOGLE_MUSIC_LOGIN_URL else "$MUSIC_ORIGIN/")
+                if (mode == WebSessionMode.SIGN_IN) {
+                    // Load only once the old cookies are really gone.
+                    BrowserSession.resetForSignIn { loadUrl(GOOGLE_MUSIC_LOGIN_URL) }
+                } else {
+                    loadUrl("$MUSIC_ORIGIN/")
+                }
             }
         },
     )

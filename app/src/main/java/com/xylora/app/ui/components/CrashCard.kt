@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xylora.app.CrashReport
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import com.xylora.app.ui.theme.glass
@@ -65,7 +65,7 @@ import java.util.Date
 @Composable
 fun CrashCard(report: CrashReport, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val accent = LocalVitreoAccent.current
+    val accent = LocalXyloraAccent.current
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
 

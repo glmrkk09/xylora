@@ -1,4 +1,4 @@
-# Vitreo ships without minification (isMinifyEnabled = false) so no obfuscation rules are required.
+# Xylora ships without minification (isMinifyEnabled = false) so no obfuscation rules are required.
 # These rules stay in place for anyone who enables R8.
 -keep class com.xylora.app.** { *; }
 -keep class org.schabi.newpipe.extractor.** { *; }

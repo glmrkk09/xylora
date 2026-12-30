@@ -29,6 +29,24 @@ object PartyVoice {
     /** Member ids of everyone who can be heard right now, including this phone. */
     val speaking = MutableStateFlow<Set<String>>(emptySet())
 
+    /** Friends this phone has muted, by [muteKey]. Kept until the app is closed. */
+    val muted = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The user id survives leaving and rejoining; the member id may not. */
+    fun muteKey(member: PartyMember): String = member.userId.ifBlank { member.memberId }
+
+    fun toggleMute(member: PartyMember) {
+        val key = muteKey(member)
+        muted.update { if (key in it) it - key else it + key }
+        // Cut off anything of theirs still waiting to play.
+        if (key in muted.value) speakers[member.memberId]?.chunks?.clear()
+    }
+
+    private fun isMuted(memberId: String): Boolean {
+        val member = PartyClient.state.value.members.firstOrNull { it.memberId == memberId }
+        return (member?.let(::muteKey) ?: memberId) in muted.value
+    }
+
     private class Speaker {
         val chunks = LinkedBlockingQueue<ByteArray>(10)
     }
@@ -108,6 +126,7 @@ object PartyVoice {
     fun receive(frame: ByteArray) {
         if (frame.size <= ID_BYTES) return
         val id = String(frame, 0, ID_BYTES, Charsets.US_ASCII)
+        if (isMuted(id)) return
         val audio = frame.copyOfRange(ID_BYTES, frame.size)
         synchronized(speakers) {
             val speaker = speakers[id] ?: Speaker().also {

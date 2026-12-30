@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.xylora.app.domain.VideoItem
-import com.xylora.app.ui.theme.LocalVitreoGlass
+import com.xylora.app.ui.theme.LocalXyloraGlass
 import com.xylora.app.ui.theme.VPalette
 
 /** The violet-to-magenta of the Xylora logo. */
@@ -51,7 +51,7 @@ data class NowState(val id: String?, val playing: Boolean)
 
 @Composable
 private fun Equalizer(playing: Boolean, modifier: Modifier = Modifier) {
-    val move = playing && !LocalVitreoGlass.current.reducedMotion
+    val move = playing && !LocalXyloraGlass.current.reducedMotion
     val heights = if (move) {
         val loop = rememberInfiniteTransition(label = "equalizer")
         listOf(420, 300, 520).map { ms ->

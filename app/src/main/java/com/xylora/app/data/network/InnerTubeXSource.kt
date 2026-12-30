@@ -44,8 +44,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Primary source: ReChord's stream resolution on the InnerTubeX library (client catalog,
- * cipher tiers, PoTokens), with ReChord's probe-before-use and refused-client exclusions.
+ * Primary source: stream resolution on the InnerTubeX library (client catalog,
+ * cipher tiers, PoTokens), with probe-before-use and refused-client exclusions.
  *
  * Added on top: every request goes out through the IP rotator, and a bot check seen during a
  * failed extraction changes identity and tries once more. Search and browse stay with the
@@ -125,7 +125,9 @@ class InnerTubeXSource internal constructor(
 
     private val logger = InnerTubeLogger { event ->
         if (event.level != InnerTubeLogLevel.DEBUG && event.level != InnerTubeLogLevel.INFO) {
-            AppLog.error("InnerTubeX", "${event.tag}: ${event.message}")
+            // The details carry which client was refused and why.
+            val details = event.details.entries.joinToString { "${it.key}=${it.value}" }
+            AppLog.error("InnerTubeX", "${event.tag}: ${event.message}" + if (details.isEmpty()) "" else " [$details]")
         }
     }
 
@@ -207,7 +209,7 @@ class InnerTubeXSource internal constructor(
             useLoginForBrowse = innerTube.useLoginForBrowse,
             delegatedSessionId = if (signedIn) session.pageId else null
         )
-        innerTube.locale = YouTubeLocale(gl = "US", hl = "en")
+        innerTube.locale = YouTubeLocale(gl = java.util.Locale.getDefault().country.ifBlank { "US" }, hl = "en")
     }
 
     /** Why the last attempt said this video can never play, or null. */
@@ -227,7 +229,9 @@ class InnerTubeXSource internal constructor(
     override suspend fun resolve(videoId: String, videoHeight: Int): StreamInfo? = withContext(Dispatchers.IO) {
         verdicts.remove(videoId)
         var recovered = false
+        var triedDirect = false
         while (true) {
+            val proxied = rotator.activeSpec() != null
             val gatesBefore = gates.get()
             val epoch = clients.sessionEpoch()
             val found = try {
@@ -251,6 +255,12 @@ class InnerTubeXSource internal constructor(
                 governor.onSuccess()
                 return@withContext found
             }
+            // A dead or blocked proxy fails every client, so try once without it.
+            if (proxied && !triedDirect && verdicts[videoId] == null) {
+                triedDirect = true
+                rotator.standDown("no playable stream through the proxy")
+                continue
+            }
             if (recovered || gates.get() == gatesBefore || !recover(epoch)) return@withContext null
             recovered = true
         }
@@ -262,6 +272,7 @@ class InnerTubeXSource internal constructor(
         governor.recover(seenEpoch, { clients.sessionEpoch() }) {
             if (session.isSignedIn()) {
                 AppLog.error("Proxy", "Signed-in bot check; refreshing session scope")
+                rotator.alert("Bot check detected", "", "Signed in, refreshing your session")
                 session.refreshScope()
                 runCatching { poTokens.close() }
                 clients.bumpSessionEpoch()
@@ -322,12 +333,16 @@ class InnerTubeXSource internal constructor(
                     stream.videoMimeType?.startsWith("video/mp4") != true)
             ) return null
 
-            val client = rotator.activeSpec()?.let { rotator.currentClient() } ?: http.okHttpClient
+            val viaProxy = rotator.activeSpec()
+            val client = viaProxy?.let { rotator.currentClient() } ?: http.okHttpClient
             var verdict = MediaProbe.probe(client, stream.audioUrl, stream.headers)
             if (verdict == MediaProbe.Result.OK && wantVideo && video != null) {
                 verdict = MediaProbe.probe(client, video, stream.headers)
             }
             if (verdict == MediaProbe.Result.OK) return toInfo(videoId, stream)
+            if (verdict == MediaProbe.Result.UNREACHABLE && viaProxy != null &&
+                rotator.activeSpec() == viaProxy
+            ) rotator.onTransportFailure()
 
             AppLog.error("InnerTubeX", "${stream.profileId} gave a $verdict URL for $videoId")
             if (verdict == MediaProbe.Result.REFUSED) {
@@ -410,7 +425,7 @@ class InnerTubeXSource internal constructor(
     private companion object {
         const val PLAYER_CONFIG_URL =
             "https://raw.githubusercontent.com/MetrolistGroup/faraday/master/registry/player_configs.json"
-        const val ATTEMPTS = 3
+        const val ATTEMPTS = 5
         const val EXCLUDE_MS = 10L * 60 * 1000
         const val MIN_PREMIUM_BPS = 220_000L
     }

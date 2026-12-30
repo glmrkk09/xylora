@@ -180,7 +180,7 @@ object AppUpdater {
     fun canInstallPackages(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.packageManager.canRequestPackageInstalls() else true
 
-    /** Opens the system "install unknown apps" toggle for Vitreo. */
+    /** Opens the system "install unknown apps" toggle for Xylora. */
     fun openInstallPermissionSettings(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {

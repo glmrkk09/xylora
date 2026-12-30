@@ -41,7 +41,7 @@ import com.xylora.app.AppLog
 import com.xylora.app.LogEntry
 import com.xylora.app.ui.components.EmptyState
 import com.xylora.app.ui.components.ScreenHeader
-import com.xylora.app.ui.theme.LocalVitreoAccent
+import com.xylora.app.ui.theme.LocalXyloraAccent
 import com.xylora.app.ui.theme.VPalette
 import com.xylora.app.ui.theme.VShapes
 import com.xylora.app.ui.theme.glass
@@ -115,7 +115,7 @@ private fun LogRow(entry: LogEntry, time: String) {
             Text(
                 if (entry.count > 1) "${entry.area} ×${entry.count}" else entry.area,
                 style = MaterialTheme.typography.titleSmall,
-                color = LocalVitreoAccent.current.primary,
+                color = LocalXyloraAccent.current.primary,
                 modifier = Modifier.weight(1f)
             )
             Text(time, style = MaterialTheme.typography.labelSmall, color = VPalette.TextTertiary)

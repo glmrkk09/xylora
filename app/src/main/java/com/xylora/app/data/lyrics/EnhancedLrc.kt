@@ -95,8 +95,7 @@ object EnhancedLrc {
 
     /**
      * SimpMusic serves its rich sync HTML-escaped, so an apostrophe arrives as
-     * `&#x27;` and would be sung literally. Metrolist shipped that bug; this
-     * is the fix.
+     * `&#x27;` and would be sung literally. This decodes it.
      */
     fun decodeEntities(text: String): String {
         if ('&' !in text) return text
