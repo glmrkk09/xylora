@@ -80,6 +80,8 @@ object PartyClient {
 
     private var http = OkHttpClient()
     private var server = ""
+    /** The server the current party is on. */
+    val serverUrl: String get() = server
     private var token: String? = null
     @Volatile private var socket: WebSocket? = null
     private var loop: Job? = null

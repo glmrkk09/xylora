@@ -30,7 +30,7 @@ fun OnlineCard(port: Int) {
             Text(
                 when {
                     !available || address == null -> "Off. Friends need your Wi-Fi or hotspot."
-                    address == "" -> "Getting a public address…"
+                    address == "" -> "Waiting for Cloudflare. This can take several minutes."
                     else -> "On. Friends can join from any network."
                 },
                 style = MaterialTheme.typography.bodySmall,

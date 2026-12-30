@@ -49,10 +49,13 @@ fun PartyScreen(graph: AppGraph, onBack: () -> Unit) {
     val hostPort by PartyHost.port.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         val saved = graph.prefs.settings.first().partyServer
-        if (server.isEmpty()) server = saved.ifBlank { com.xylora.app.BuildConfig.PARTY_SERVER }
+        if (server.isEmpty()) server = saved.takeUnless { it.isBlank() || it.endsWith(".trycloudflare.com") }
+            ?: com.xylora.app.BuildConfig.PARTY_SERVER
     }
 
-    fun host() {
+    val cloud = com.xylora.app.BuildConfig.PARTY_SERVER
+
+    fun hostOnPhone() {
         scope.launch {
             val port = PartyHost.start(context) ?: return@launch
             PartyClient.create("http://127.0.0.1:$port", graph.prefs.partyUserId(), settings.profileName)
@@ -86,15 +89,28 @@ fun PartyScreen(graph: AppGraph, onBack: () -> Unit) {
         val partyCode = party.code
         if (partyCode == null) {
             Card {
-                Text("Host on this phone", style = MaterialTheme.typography.titleMedium, color = VPalette.TextPrimary)
+                Text(if (cloud.isBlank()) "Host on this phone" else "Host a party", style = MaterialTheme.typography.titleMedium, color = VPalette.TextPrimary)
                 Text(
-                    "No server needed. Friends join over your Wi-Fi or hotspot.",
+                    if (cloud.isBlank()) "No server needed. Friends join over your Wi-Fi or hotspot."
+                    else "Friends can join from any network.",
                     style = MaterialTheme.typography.bodySmall,
                     color = VPalette.TextSecondary,
                 )
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { host() }, enabled = !party.busy, shape = VShapes.Pill, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        if (cloud.isBlank()) hostOnPhone()
+                        else scope.launch { PartyClient.create(cloud, graph.prefs.partyUserId(), settings.profileName) }
+                    },
+                    enabled = !party.busy, shape = VShapes.Pill, modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(if (party.busy) "Connecting…" else "Host a party")
+                }
+                if (cloud.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { hostOnPhone() }, enabled = !party.busy, shape = VShapes.Pill, modifier = Modifier.fillMaxWidth()) {
+                        Text("Host on this phone (same Wi-Fi)")
+                    }
                 }
             }
             Card {

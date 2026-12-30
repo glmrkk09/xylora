@@ -21,11 +21,13 @@ object PartyTunnel {
     fun available(context: Context) = binary(context).exists()
     private val dropped = listOf("Unregistered tunnel connection", "Connection terminated", "Retrying connection in up to")
 
-    /** Asks over HTTPS, so an early "no such name" is not cached by this phone's own DNS. */
-    private fun resolves(url: String): Boolean = runCatching {
+    /**
+     * Whether the address is published yet; null when the lookup itself failed. Asks over HTTPS, so an
+     * early "no such name" is not cached by this phone's own DNS.
+     */
+    private fun resolves(url: String): Boolean? = runCatching {
         val host = url.removePrefix("https://")
-        val request = URL("https://cloudflare-dns.com/dns-query?name=$host&type=A").openConnection() as HttpURLConnection
-        request.setRequestProperty("Accept", "application/dns-json")
+        val request = URL("https://dns.google/resolve?name=$host&type=A").openConnection() as HttpURLConnection
         request.connectTimeout = 3_000
         request.readTimeout = 3_000
         try {
@@ -33,7 +35,7 @@ object PartyTunnel {
         } finally {
             request.disconnect()
         }
-    }.getOrDefault(false)
+    }.getOrNull()
 
     /**
      * Android has no /etc/resolv.conf, so the bundled cloudflared was binary-patched to read this file
@@ -96,11 +98,18 @@ object PartyTunnel {
                             val url = assigned ?: return@synchronized
                             thread(isDaemon = true, name = "party-tunnel-check") {
                                 fun stale() = synchronized(this) { process !== started || generation != current }
-                                // The DNS record can lag behind the connection. After the last try, show the link anyway.
-                                var tries = 0
-                                while (tries++ < 20 && !stale()) {
-                                    Thread.sleep(2_000)
-                                    if (resolves(url)) break
+                                // Cloudflare can take many minutes to publish a new address, and asking
+                                // too soon gets the "no such name" answer cached. Wait, then ask slowly.
+                                var failures = 0
+                                var pause = 60_000L
+                                while (!stale()) {
+                                    Thread.sleep(pause)
+                                    pause = 30_000L
+                                    val found = resolves(url)
+                                    if (found == true) break
+                                    // This network cannot reach the lookup service: show the link unchecked.
+                                    failures = if (found == null) failures + 1 else 0
+                                    if (failures >= 3) break
                                 }
                                 synchronized(this) { if (!stale()) address.value = url }
                             }

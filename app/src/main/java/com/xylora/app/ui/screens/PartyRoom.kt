@@ -49,7 +49,9 @@ fun PartyRoom(party: PartyClient.State, partyCode: String, hostPort: Int?) {
             return
         }
         val text = when {
-            hostPort == null -> "Listen with me on Xylora. Party code: $partyCode\nNo app yet? ${PartyLink.DOWNLOAD_URL}"
+            hostPort == null -> "Listen with me on Xylora" +
+                (if (PartyClient.serverUrl.startsWith("https://")) "\n${PartyClient.serverUrl}/j/$partyCode" else "") +
+                "\nParty code: $partyCode\nNo app yet? ${PartyLink.DOWNLOAD_URL}"
             !online.isNullOrEmpty() -> "Join my Xylora party:\n$online/j/$partyCode\nParty code: $partyCode"
             address != null -> PartyLink.message("$address:$hostPort", partyCode)
             else -> null
@@ -128,15 +130,15 @@ fun PartyRoom(party: PartyClient.State, partyCode: String, hostPort: Int?) {
     }
 
     TextButton(onClick = { confirmExit = true }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(if (hostPort != null) "End party" else "Leave party", color = VPalette.Live)
+        Text(if (party.you?.isHost == true) "End party" else "Leave party", color = VPalette.Live)
     }
     if (confirmExit) {
         AlertDialog(
             onDismissRequest = { confirmExit = false },
-            title = { Text(if (hostPort != null) "End the party for everyone?" else "Leave the party?") },
+            title = { Text(if (party.you?.isHost == true) "End the party for everyone?" else "Leave the party?") },
             confirmButton = {
                 TextButton(onClick = { confirmExit = false; PartyClient.leave() }) {
-                    Text(if (hostPort != null) "End party" else "Leave")
+                    Text(if (party.you?.isHost == true) "End party" else "Leave")
                 }
             },
             dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Stay") } }

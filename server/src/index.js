@@ -1,0 +1,405 @@
+// Party server for Xylora. Same protocol as app/.../party/PartyServer.kt; one Durable Object per party.
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const DOWNLOAD_URL = "https://app.jxsyed-vfx.workers.dev/app/9a9b5e99";
+const PACKAGE = "com.xylora.app";
+const MAX_MEMBERS = 10;
+const LEAD_MS = 600;
+const GATHER_LIMIT_MS = 8000;
+const EMPTY_LIMIT_MS = 5 * 60 * 1000;
+
+const json = (value, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+const fail = (status, message) => json({ error: "party", message }, status);
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    const party = (code) => env.PARTY.get(env.PARTY.idFromName(code.toUpperCase()));
+
+    if (request.method === "POST" && url.pathname === "/api/parties") {
+      const body = await request.text();
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const random = crypto.getRandomValues(new Uint8Array(6));
+        const code = Array.from(random, (b) => ALPHABET[b % ALPHABET.length]).join("");
+        const response = await party(code).fetch(
+          new Request(`${url.origin}/create/${code}`, { method: "POST", body }),
+        );
+        if (response.status !== 409) return response;
+      }
+      return fail(503, "Couldn't start a party. Try again.");
+    }
+
+    let code;
+    if (parts[0] === "j" && parts.length === 2) code = parts[1];
+    else if (parts[0] === "ws" && parts.length === 3) code = parts[2];
+    else if (parts[0] === "api" && parts[1] === "parties" && parts.length === 4) code = parts[2];
+    if (!code || !/^[A-Za-z0-9]{6}$/.test(code)) return fail(404, "Not found.");
+    return party(code).fetch(request);
+  },
+};
+
+export class Party {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    clearInterval(this.ticker);
+    clearTimeout(this.gatherTimer);
+    clearTimeout(this.emptyTimer);
+    this.ticker = null;
+    this.code = null;
+    this.createdAt = 0;
+    this.members = new Map();
+    this.hostOnly = false;
+    this.seq = 0;
+    this.track = null;
+    this.playing = false;
+    this.position = 0;
+    this.anchor = 0;
+    this.waiting = false;
+    this.ready = new Set();
+    this.startedBy = null;
+    this.queueSeq = 0;
+    this.queueIndex = -1;
+    this.queueItems = [];
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    if (parts[0] === "create") return this.enter(request, parts[1], true);
+    if (parts[0] === "j") return this.invitePage(url.origin, parts[1]);
+    if (parts[0] === "ws") return this.upgrade(request);
+    if (parts[3] === "join") return this.enter(request, parts[2], false);
+    if (parts[3] === "leave") return this.leave(request);
+    return fail(404, "Not found.");
+  }
+
+  async enter(request, wanted, host) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return fail(400, "Bad request.");
+    }
+    const device = String(body?.deviceId ?? "").slice(0, 100);
+    const name = String(body?.displayName ?? "").slice(0, 80).trim() || "Listener";
+    if (host && this.code) return fail(409, "A party is already running.");
+    if (!host && wanted.toUpperCase() !== this.code) return fail(404, "No party with that code.");
+
+    for (const [id, m] of this.members) {
+      if (!m.host && device && m.device === device) {
+        this.close(m);
+        this.members.delete(id);
+      }
+    }
+    if (this.members.size >= MAX_MEMBERS) return fail(409, "This party is full.");
+    if (host) {
+      this.code = wanted;
+      this.createdAt = Date.now();
+    }
+    const member = {
+      id: crypto.randomUUID(), device, name, host,
+      token: crypto.randomUUID(), joinedAt: Date.now(), socket: null, lastFx: 0,
+    };
+    this.members.set(member.id, member);
+    this.expireIfEmpty();
+    this.broadcast(this.membersFrame());
+    return json({
+      code: this.code,
+      token: member.token,
+      you: this.memberJson(member),
+      party: this.snapshot(),
+      serverMs: Date.now(),
+    });
+  }
+
+  authorized(request) {
+    const token = request.headers.get("authorization")?.replace(/^Bearer /, "");
+    return [...this.members.values()].find((m) => m.token === token);
+  }
+
+  leave(request) {
+    const member = this.authorized(request);
+    if (!member) return fail(401, "Not in this party.");
+    if (member.host) this.end();
+    else this.remove(member);
+    return json({});
+  }
+
+  end() {
+    for (const m of this.members.values()) {
+      this.send(m, { type: "bye", message: "The host ended the party." });
+      this.close(m);
+    }
+    this.reset();
+  }
+
+  remove(member) {
+    this.close(member);
+    this.members.delete(member.id);
+    this.broadcast(this.membersFrame());
+    this.release();
+  }
+
+  upgrade(request) {
+    const member = this.authorized(request);
+    if (!member) return fail(401, "Not in this party.");
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return fail(400, "Bad request.");
+    const [client, socket] = Object.values(new WebSocketPair());
+    socket.binaryType = "arraybuffer";
+    socket.accept();
+    this.close(member);
+    member.socket = socket;
+    socket.addEventListener("message", (event) => {
+      if (this.members.get(member.id) !== member || member.socket !== socket) return;
+      if (typeof event.data === "string") this.handle(member, event.data);
+      else this.voice(member, new Uint8Array(event.data));
+    });
+    const gone = () => {
+      if (member.socket !== socket) return;
+      member.socket = null;
+      try { socket.close(1000); } catch {}
+      this.broadcast(this.membersFrame());
+      this.release();
+      this.expireIfEmpty();
+    };
+    socket.addEventListener("close", gone);
+    socket.addEventListener("error", gone);
+    this.ticker ??= setInterval(() => this.broadcast(this.stateFrame()), 5000);
+    this.expireIfEmpty();
+    this.send(member, { type: "welcome", party: this.snapshot(), you: this.memberJson(member) });
+    this.broadcast(this.membersFrame());
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // A party nobody is connected to is dropped after a few minutes.
+  expireIfEmpty() {
+    clearTimeout(this.emptyTimer);
+    if ([...this.members.values()].some((m) => m.socket)) return;
+    clearInterval(this.ticker);
+    this.ticker = null;
+    this.emptyTimer = setTimeout(() => this.reset(), EMPTY_LIMIT_MS);
+  }
+
+  voice(member, payload) {
+    if (payload.length > 2000) return;
+    const id = new TextEncoder().encode(member.id);
+    const out = new Uint8Array(id.length + payload.length);
+    out.set(id);
+    out.set(payload, id.length);
+    for (const other of this.members.values()) {
+      if (other !== member) try { other.socket?.send(out); } catch {}
+    }
+  }
+
+  handle(member, text) {
+    if (text.length > 1_000_000) return;
+    let frame;
+    try {
+      frame = JSON.parse(text);
+    } catch {
+      return;
+    }
+    switch (frame?.type) {
+      case "ping":
+        this.send(member, { type: "pong", clientMs: Number(frame.clientMs) || 0, serverMs: Date.now() });
+        break;
+      case "syncQueue":
+        this.send(member, this.queueFrame());
+        break;
+      case "ready":
+        if (this.waiting && Number(frame.seq) === this.seq) {
+          this.ready.add(member.id);
+          this.release();
+        }
+        break;
+      case "control":
+        this.control(member, frame);
+        break;
+      case "fx":
+        if (Date.now() - member.lastFx >= 700) {
+          member.lastFx = Date.now();
+          this.broadcast({
+            type: "fx",
+            kind: String(frame.kind ?? "").slice(0, 16),
+            fromId: member.id,
+            to: String(frame.to ?? "").slice(0, 64),
+          });
+        }
+        break;
+    }
+  }
+
+  control(member, frame) {
+    const action = frame.action;
+    const hostAction = action === "setHostOnlyControl" || action === "kick";
+    if (!member.host && (hostAction || this.hostOnly)) {
+      this.send(member, { type: "error", message: "Only the host can do that." });
+      this.send(member, this.stateFrame());
+      return;
+    }
+    const at = Math.max(0, Math.trunc(Number(frame.positionMs) || 0));
+    switch (action) {
+      case "setTrack":
+        if (!frame.track || typeof frame.track !== "object") return;
+        this.track = frame.track;
+        this.startedBy = member;
+        if (frame.isPlaying !== false) this.gather(at);
+        else this.move(at, false);
+        break;
+      case "play":
+        if (!this.waiting) this.move(at, true, LEAD_MS);
+        break;
+      case "pause":
+        this.move(at, false);
+        break;
+      case "seek":
+        if (this.playing || this.waiting) this.gather(at);
+        else this.move(at, false);
+        break;
+      case "setQueue":
+        if (!Array.isArray(frame.queue)) return;
+        this.queueItems = frame.queue;
+        this.queueIndex = Number.isInteger(frame.queueIndex) ? frame.queueIndex : -1;
+        this.queueSeq++;
+        this.broadcast(this.queueFrame());
+        this.broadcast(this.stateFrame());
+        break;
+      case "setHostOnlyControl":
+        this.hostOnly = frame.enabled === true;
+        this.broadcast(this.membersFrame());
+        break;
+      case "kick": {
+        const target = this.members.get(frame.memberId);
+        if (!target || target.host) return;
+        this.send(target, { type: "bye", message: "The host removed you." });
+        this.remove(target);
+        break;
+      }
+    }
+  }
+
+  move(to, playing, lead = 0) {
+    clearTimeout(this.gatherTimer);
+    this.seq++;
+    this.waiting = false;
+    this.position = to;
+    this.playing = playing;
+    this.anchor = Date.now() + lead;
+    this.broadcast(this.stateFrame());
+  }
+
+  // Wait for everyone to load the song before starting it.
+  gather(at) {
+    clearTimeout(this.gatherTimer);
+    this.seq++;
+    this.waiting = true;
+    this.ready.clear();
+    this.position = at;
+    this.playing = false;
+    this.anchor = Date.now();
+    this.broadcast(this.stateFrame());
+    this.gatherTimer = setTimeout(() => this.move(this.position, true, LEAD_MS), GATHER_LIMIT_MS);
+  }
+
+  release() {
+    if (!this.waiting) return;
+    if ([...this.members.values()].every((m) => !m.socket || this.ready.has(m.id))) {
+      this.move(this.position, true, LEAD_MS);
+    }
+  }
+
+  send(member, frame) {
+    try { member.socket?.send(JSON.stringify(frame)); } catch {}
+  }
+
+  close(member) {
+    const socket = member.socket;
+    member.socket = null;
+    try { socket?.close(1000); } catch {}
+  }
+
+  broadcast(frame) {
+    for (const m of this.members.values()) this.send(m, frame);
+  }
+
+  memberJson(m) {
+    return { memberId: m.id, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joinedAt };
+  }
+
+  membership() {
+    return {
+      members: [...this.members.values()].map((m) => this.memberJson(m)),
+      maxMembers: MAX_MEMBERS,
+      hostOnlyControl: this.hostOnly,
+    };
+  }
+
+  playback() {
+    const time = Date.now();
+    return {
+      seq: this.seq,
+      ...(this.track && { track: this.track }),
+      queueSeq: this.queueSeq,
+      queueLength: this.queueItems.length,
+      queueIndex: this.queueIndex,
+      isPlaying: this.playing,
+      positionMs: this.position,
+      anchorMs: this.anchor,
+      waiting: this.waiting,
+      effectivePositionMs: this.playing ? this.position + Math.max(0, time - this.anchor) : this.position,
+      ...(this.startedBy && { startedBy: this.startedBy.id, startedByName: this.startedBy.name }),
+      updatedAtMs: time,
+    };
+  }
+
+  queue() {
+    return { seq: this.queueSeq, index: this.queueIndex, items: this.queueItems };
+  }
+
+  snapshot() {
+    return {
+      code: this.code,
+      createdAtMs: this.createdAt,
+      ...this.membership(),
+      playback: this.playback(),
+      queue: this.queue(),
+      serverMs: Date.now(),
+    };
+  }
+
+  membersFrame() { return { type: "members", ...this.membership() }; }
+  stateFrame() { return { type: "state", playback: this.playback() }; }
+  queueFrame() { return { type: "queue", queue: this.queue() }; }
+
+  invitePage(origin, wanted) {
+    const code = wanted.toUpperCase() === this.code ? this.code : null;
+    const by = [...this.members.values()].find((m) => m.host)?.name ?? "";
+    let body = "<h1>This party has ended</h1>";
+    let redirect = "";
+    if (code) {
+      const open = `intent://party?server=${encodeURIComponent(origin)}&code=${code}&by=${encodeURIComponent(by).replace(/'/g, "%27")}` +
+        `#Intent;scheme=xylora;package=${PACKAGE};S.browser_fallback_url=${encodeURIComponent(DOWNLOAD_URL)};end`;
+      body = `<h1>Join the party</h1><p class="code">${code}</p><a class="main" href="${open}">Open in Xylora</a>`;
+      redirect = `<script>location.replace("${open}")</script>`;
+    }
+    const html =
+      '<!doctype html><html><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Xylora party</title>' +
+      "<style>body{background:#000;color:#fff;font-family:sans-serif;text-align:center;padding:48px 24px}" +
+      "a{display:block;margin:16px auto;max-width:320px;padding:16px;border-radius:99px;" +
+      "border:1px solid #555;color:#fff;text-decoration:none}a.main{background:#fff;color:#000}" +
+      ".code{font-size:40px;letter-spacing:6px;font-weight:bold}</style></head><body>" +
+      body + `<a href="${DOWNLOAD_URL}">Download Xylora</a>` + redirect + "</body></html>";
+    return new Response(html, {
+      status: code ? 200 : 404,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+}
