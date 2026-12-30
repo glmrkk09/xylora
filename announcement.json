@@ -3,7 +3,7 @@
   "active": false,
   "enforced": true,
   "type": "app",
-  "title": "Update required",
-  "message": "A new version of Xylora is available. Update to keep listening.",
-  "button": ""
+  "title": "TEST",
+  "message": "test by mark sheshh",
+  "button": "announcement"
 }
