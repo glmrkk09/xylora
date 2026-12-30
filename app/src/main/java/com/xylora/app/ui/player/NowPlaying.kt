@@ -1,0 +1,623 @@
+package com.xylora.app.ui.player
+
+import android.content.Context
+import android.graphics.drawable.BitmapDrawable
+import android.media.AudioManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.ui.graphics.graphicsLayer
+import com.xylora.app.ui.components.artworkAt
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import com.xylora.app.data.lyrics.Lyrics
+import com.xylora.app.domain.VideoItem
+import com.xylora.app.domain.formatDuration
+import com.xylora.app.ui.components.Haptic
+import com.xylora.app.ui.components.pressScale
+import kotlinx.coroutines.delay
+
+data class NowPlayingState(
+    val title: String,
+    val artist: String,
+    val artwork: String,
+    val source: String,
+    val quality: String,
+    val loading: Boolean,
+    val error: String?,
+    val playbackError: String?,
+    val playing: Boolean,
+    val buffering: Boolean,
+    val liked: Boolean,
+    val shuffle: Boolean,
+    val repeatOne: Boolean,
+    val autoplay: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val lyrics: Lyrics?,
+    val lyricsLoading: Boolean,
+    val lyricsEnabled: Boolean,
+    val lineIndex: Int,
+    val upNext: List<VideoItem>,
+)
+
+class NowPlayingActions(
+    val back: () -> Unit,
+    val openArtist: () -> Unit,
+    val like: () -> Unit,
+    val more: () -> Unit,
+    val playPause: () -> Unit,
+    val previous: () -> Unit,
+    val next: () -> Unit,
+    val scrub: (Long) -> Unit,
+    val scrubDone: () -> Unit,
+    val seek: (Long) -> Unit,
+    val shuffle: () -> Unit,
+    val repeat: () -> Unit,
+    val autoplay: () -> Unit,
+    val pick: (String) -> Unit,
+    val party: () -> Unit,
+    val retry: () -> Unit,
+)
+
+private enum class Panel { Art, Lyrics, Queue }
+
+/**
+ * ReChord's default now-playing layout: artwork running edge to edge into a
+ * backdrop tinted from it, large transport controls, a volume bar, and a
+ * three-button dock for lyrics, play together and the queue.
+ */
+@Composable
+fun NowPlaying(state: NowPlayingState, player: Player, actions: NowPlayingActions) {
+    var panel by rememberSaveable { mutableStateOf(Panel.Art) }
+    val tint by animateColorAsState(rememberArtworkColor(state.artwork), tween(600), label = "tint")
+    val ink = lerp(tint, Color.White, 0.72f)
+    val artScale by animateFloatAsState(
+        targetValue = if (state.playing) 1f else 0.86f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = 420f),
+        label = "artScale",
+    )
+
+    BackHandler(enabled = panel != Panel.Art) { panel = Panel.Art }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(lerp(tint, Color.Black, 0.35f), lerp(tint, Color.Black, 0.7f))))
+    ) {
+        val wide = maxWidth > maxHeight
+        val artHeight = minOf(maxWidth, maxHeight * 0.5f)
+        val wideArtSize = minOf(maxHeight - 72.dp, maxWidth * 0.4f)
+
+        if (wide) {
+            Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                AsyncImage(
+                    model = state.artwork.artworkAt(1080),
+                    contentDescription = "Artwork",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .padding(20.dp)
+                        .size(wideArtSize)
+                        .align(Alignment.CenterVertically)
+                        .graphicsLayer { scaleX = artScale; scaleY = artScale }
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = actions.back),
+                )
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    when (panel) {
+                        Panel.Art -> Controls(state, player, actions, ink, compact = true)
+                        Panel.Lyrics -> Box(Modifier.weight(1f)) { LyricsView(state, player, actions.seek) }
+                        Panel.Queue -> QueueView(state, actions, ink)
+                    }
+                    Dock(panel, ink, actions.party) { panel = if (panel == it) Panel.Art else it }
+                }
+            }
+        } else {
+            Crossfade(panel == Panel.Art, animationSpec = tween(260), label = "panel") { showingArt ->
+                if (showingArt) {
+                    Box(Modifier.fillMaxSize()) {
+                        Artwork(state.artwork, tint, artHeight, actions)
+                        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                            Spacer(Modifier.height(artHeight - 12.dp))
+                            Controls(state, player, actions, ink, compact = false) { panel = Panel.Lyrics }
+                            Dock(panel, ink, actions.party) { panel = it }
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                        Handle { panel = Panel.Art }
+                        if (panel == Panel.Lyrics) {
+                            TrackRow(state, actions, ink, showArt = true)
+                            Box(Modifier.weight(1f)) { LyricsView(state, player, actions.seek) }
+                        } else {
+                            QueueView(state, actions, ink)
+                        }
+                        MiniTransport(state, actions, ink)
+                        Dock(panel, ink, actions.party) { panel = if (panel == it) Panel.Art else it }
+                    }
+                }
+            }
+        }
+
+        // Handle and "Playing from" sit over the artwork.
+        if (panel == Panel.Art) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+            ) {
+                Handle(actions.back)
+                if (!wide && state.source.isNotBlank()) {
+                    Text(
+                        "Playing from ${state.source}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Handle(onDismiss: () -> Unit) {
+    val dismiss by rememberUpdatedState(onDismiss)
+    Box(
+        modifier = Modifier
+            .size(width = 96.dp, height = 28.dp)
+            .clickable(onClickLabel = "Close", onClick = onDismiss)
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { if (total > 40f) dismiss() },
+                ) { _, delta -> total += delta }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(width = 40.dp, height = 5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.55f)))
+    }
+}
+
+@Composable
+private fun Artwork(url: String, tint: Color, height: Dp, actions: NowPlayingActions) {
+    val next by rememberUpdatedState(actions.next)
+    val previous by rememberUpdatedState(actions.previous)
+    val back by rememberUpdatedState(actions.back)
+    val bottom = lerp(tint, Color.Black, 0.5f)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height + 24.dp)
+            .pointerInput(Unit) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        if (total < -120f) next() else if (total > 120f) previous()
+                    },
+                ) { _, delta -> total += delta }
+            }
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { if (total > 160f) back() },
+                ) { _, delta -> total += delta }
+            }
+    ) {
+        AsyncImage(
+            model = url.artworkAt(1080),
+            contentDescription = "Artwork",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Fade the picture into the backdrop so there is no hard edge.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.65f to Color.Transparent, 1f to bottom)))
+    }
+}
+
+@Composable
+private fun ColumnScope.Controls(
+    state: NowPlayingState,
+    player: Player,
+    actions: NowPlayingActions,
+    ink: Color,
+    compact: Boolean,
+    onLyrics: () -> Unit = {},
+) {
+    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.SpaceEvenly) {
+        if (state.error != null) {
+            Column(Modifier.padding(horizontal = 32.dp)) {
+                Text("Couldn't play this track", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(state.error, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f), maxLines = 4, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = actions.retry) { Text("Retry", color = ink) }
+            }
+        } else {
+            TrackRow(state, actions, ink, showArt = false)
+        }
+
+        if (!compact) LyricPeek(state, player, ink, onLyrics)
+
+        Column(Modifier.padding(horizontal = 32.dp)) {
+            SlimBar(
+                fraction = if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs else 0f,
+                color = ink,
+                onChange = { actions.scrub((it * state.durationMs).toLong()) },
+                onDone = actions.scrubDone,
+            )
+            Box(Modifier.fillMaxWidth()) {
+                val time = MaterialTheme.typography.labelMedium
+                Text(formatDuration((state.positionMs / 1000).toInt()), style = time, color = ink, modifier = Modifier.align(Alignment.CenterStart))
+                Text(
+                    state.playbackError?.let { "Playback error · tap to retry" }
+                        ?: if (state.buffering) "Buffering…" else state.quality,
+                    style = time,
+                    color = ink.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.Center).clickable(enabled = state.playbackError != null, onClick = actions.retry),
+                )
+                Text(
+                    if (state.durationMs > 0) formatDuration((state.durationMs / 1000).toInt()) else "--:--",
+                    style = time,
+                    color = ink,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
+        }
+
+        TransportRow(state, actions, ink)
+
+        if (!compact) VolumeRow(ink)
+    }
+}
+
+@Composable
+private fun TrackRow(state: NowPlayingState, actions: NowPlayingActions, ink: Color, showArt: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showArt) {
+            AsyncImage(
+                model = state.artwork,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                state.title.ifBlank { "Loading…" },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                state.artist,
+                style = MaterialTheme.typography.titleMedium,
+                color = ink.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = actions.openArtist),
+            )
+        }
+        Chip(if (state.liked) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (state.liked) "Unlike" else "Like", ink, state.liked, actions.like)
+        Spacer(Modifier.width(10.dp))
+        Chip(Icons.Rounded.MoreHoriz, "More", ink, false, actions.more)
+    }
+}
+
+/** The line being sung, filling as it goes. Tap it for the full lyrics. */
+@Composable
+private fun LyricPeek(state: NowPlayingState, player: Player, ink: Color, onOpen: () -> Unit) {
+    val lyrics = state.lyrics?.takeIf { it.synced }
+    val readings = rememberReadings(lyrics).lines
+    val translated = rememberTranslation(lyrics).lines
+    val line = lyrics?.lines?.getOrNull(state.lineIndex)?.takeIf { it.text.isNotBlank() }
+    val shown = line?.let { translated?.getOrNull(state.lineIndex) ?: readings?.getOrNull(state.lineIndex) ?: it }
+
+    AnimatedContent(
+        targetState = shown,
+        transitionSpec = {
+            (slideInVertically(spring(stiffness = 380f)) { it } + fadeIn(tween(220))) togetherWith
+                (slideOutVertically(tween(200)) { -it } + fadeOut(tween(160)))
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp)
+            .clickable(
+                enabled = shown != null,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClickLabel = "Open lyrics",
+                onClick = onOpen,
+            ),
+        label = "peek",
+    ) { current ->
+        var position by remember(current) { mutableLongStateOf(player.currentPosition) }
+        LaunchedEffect(current) {
+            while (current != null) {
+                withFrameMillis { }
+                position = player.currentPosition
+            }
+        }
+        val text = current?.text.orEmpty()
+        val timed = current != null && (current.isWordSynced || current.timingSource != null)
+        val lit = if (timed) current!!.revealedChars(position).toInt().coerceIn(0, text.length) else text.length
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                buildAnnotatedString {
+                    append(text.ifEmpty { " " })
+                    if (lit > 0) addStyle(SpanStyle(color = ink), 0, lit)
+                },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = ink.copy(alpha = 0.4f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (current != null) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ink.copy(alpha = 0.5f), modifier = Modifier.padding(start = 6.dp).size(20.dp))
+            }
+        }
+    }
+}
+
+/** ReChord's rounded bar: thick, no thumb, and thicker while held. */
+@Composable
+private fun SlimBar(fraction: Float, color: Color, onChange: (Float) -> Unit, onDone: () -> Unit) {
+    var held by remember { mutableStateOf(false) }
+    val thickness by animateDpAsState(if (held) 16.dp else 8.dp, spring(dampingRatio = 0.5f), label = "bar")
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    change((offset.x / size.width).coerceIn(0f, 1f))
+                    done()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { held = true },
+                    onDragEnd = { held = false; done() },
+                    onDragCancel = { held = false; done() },
+                ) { input, _ -> change((input.position.x / size.width).coerceIn(0f, 1f)) }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.fillMaxWidth().height(thickness).clip(CircleShape).background(color.copy(alpha = 0.22f))) {
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(color))
+        }
+    }
+}
+
+@Composable
+private fun VolumeRow(ink: Color) {
+    val context = LocalContext.current
+    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var level by remember { mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max) }
+    var held by remember { mutableStateOf(false) }
+    // Follow the hardware buttons too.
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!held) level = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+            delay(400)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = ink, modifier = Modifier.size(20.dp))
+        Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            SlimBar(
+                fraction = level,
+                color = ink,
+                onChange = {
+                    held = true
+                    level = it
+                    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max + 0.5f).toInt(), 0) }
+                },
+                onDone = { held = false },
+            )
+        }
+        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = ink, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun Dock(panel: Panel, ink: Color, onParty: () -> Unit, onPanel: (Panel) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        Chip(Icons.Rounded.FormatQuote, "Lyrics", ink, panel == Panel.Lyrics) { onPanel(Panel.Lyrics) }
+        Chip(Icons.Rounded.Group, "Play together", ink, false, onParty)
+        Chip(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", ink, panel == Panel.Queue) { onPanel(Panel.Queue) }
+    }
+}
+
+@Composable
+private fun MiniTransport(state: NowPlayingState, actions: NowPlayingActions, ink: Color) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Chip(Icons.Rounded.FastRewind, "Previous", ink, false, actions.previous)
+        Chip(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause", ink, false, actions.playPause)
+        Chip(Icons.Rounded.FastForward, "Next", ink, false, actions.next)
+        Chip(if (state.liked) Icons.Rounded.Star else Icons.Rounded.StarBorder, "Like", ink, state.liked, actions.like)
+        Chip(Icons.Rounded.MoreHoriz, "More", ink, false, actions.more)
+    }
+}
+
+@Composable
+private fun ColumnScope.QueueView(state: NowPlayingState, actions: NowPlayingActions, ink: Color) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Queue", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+        Chip(Icons.Rounded.Shuffle, "Shuffle", ink, state.shuffle, actions.shuffle)
+        Spacer(Modifier.width(8.dp))
+        Chip(if (state.repeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat", ink, state.repeatOne, actions.repeat)
+        Spacer(Modifier.width(8.dp))
+        Chip(Icons.Rounded.AllInclusive, "AutoPlay", ink, state.autoplay, actions.autoplay)
+    }
+    if (state.autoplay) {
+        Text(
+            "AutoPlay · similar music, selected to play next",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.6f),
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+    }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        items(state.upNext, key = { it.id }) { item ->
+            val press = remember { MutableInteractionSource() }
+            Row(
+                Modifier.fillMaxWidth().pressScale(press, 0.96f).clickable(press, indication = null) { actions.pick(item.id) }.padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AsyncImage(
+                    model = item.thumbnailUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(50.dp).clip(RoundedCornerShape(8.dp)),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(item.channelName, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(icon: ImageVector, label: String, ink: Color, active: Boolean, onClick: () -> Unit) {
+    GlassButton(icon, label, ink, onClick, active = active)
+}
+
+/** The artwork's dominant colour, favouring saturated pixels over greys. */
+@Composable
+internal fun rememberArtworkColor(url: String): Color {
+    val context = LocalContext.current
+    var color by remember { mutableStateOf(Color(0xFF3A3A44)) }
+    LaunchedEffect(url) {
+        if (url.isBlank()) return@LaunchedEffect
+        val request = ImageRequest.Builder(context).data(url).size(48).allowHardware(false).build()
+        val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
+        var red = 0f
+        var green = 0f
+        var blue = 0f
+        var total = 0f
+        val hsv = FloatArray(3)
+        for (x in 0 until bitmap.width) {
+            for (y in 0 until bitmap.height) {
+                val pixel = bitmap.getPixel(x, y)
+                android.graphics.Color.colorToHSV(pixel, hsv)
+                val weight = 0.05f + hsv[1] * hsv[2]
+                red += android.graphics.Color.red(pixel) * weight
+                green += android.graphics.Color.green(pixel) * weight
+                blue += android.graphics.Color.blue(pixel) * weight
+                total += weight
+            }
+        }
+        if (total > 0f) color = Color(red / total / 255f, green / total / 255f, blue / total / 255f)
+    }
+    return color
+}

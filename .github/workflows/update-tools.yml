@@ -1,0 +1,96 @@
+name: Update tools
+
+on:
+  schedule:
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-tools
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Compare extractor version
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest=$(gh api repos/TeamNewPipe/NewPipeExtractor/releases/latest --jq .tag_name)
+          [[ "$latest" =~ ^v[0-9]+(\.[0-9]+)*$ ]]
+          if [ -f engine.json ]; then
+            current=$(jq -r .version engine.json)
+          else
+            current=$(sed -n 's/^val extractorVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$latest" != "$current" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.changed == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        if: steps.check.outputs.changed == 'true'
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.check.outputs.changed == 'true'
+
+      - name: Build signed engine
+        if: steps.check.outputs.changed == 'true'
+        env:
+          LATEST: ${{ steps.check.outputs.latest }}
+          KEYSTORE_BASE64: ${{ secrets.VITREO_KEYSTORE_BASE64 }}
+          VITREO_KEYSTORE_PASSWORD: ${{ secrets.VITREO_KEYSTORE_PASSWORD }}
+          VITREO_KEY_ALIAS: ${{ secrets.VITREO_KEY_ALIAS }}
+          VITREO_KEY_PASSWORD: ${{ secrets.VITREO_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          export VITREO_KEYSTORE="$RUNNER_TEMP/vitreo-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$VITREO_KEYSTORE"
+          base=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          git checkout "${base:-main}"
+          sed -i "s/^val extractorVersion = \".*\"$/val extractorVersion = \"$LATEST\"/" app/build.gradle.kts
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease -PvitreoRepo="${{ github.repository }}" --no-daemon
+          engine="$RUNNER_TEMP/engine-$LATEST.apk"
+          cp "$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)" "$engine"
+          zip -q -d "$engine" 'lib/*'
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$tools/apksigner" sign --ks "$VITREO_KEYSTORE" --ks-key-alias "$VITREO_KEY_ALIAS" \
+            --ks-pass env:VITREO_KEYSTORE_PASSWORD --key-pass env:VITREO_KEY_PASSWORD "$engine"
+          sed -n 's/.*buildConfigField("int", "ENGINE_API", "\([0-9]*\)").*/\1/p' app/build.gradle.kts > "$RUNNER_TEMP/api"
+          test -s "$RUNNER_TEMP/api"
+          git checkout -- app/build.gradle.kts
+
+      - name: Publish engine
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          engine="$RUNNER_TEMP/engine-$LATEST.apk"
+          gh release view engine >/dev/null 2>&1 || gh release create engine --latest=false --title "Engine" --notes "Extractor engine files"
+          gh release upload engine "$engine" --clobber
+          git checkout main
+          jq -n --arg version "$LATEST" --argjson api "$(cat "$RUNNER_TEMP/api")" \
+            --arg url "https://github.com/${{ github.repository }}/releases/download/engine/engine-$LATEST.apk" \
+            --arg sha256 "$(sha256sum "$engine" | cut -d' ' -f1)" \
+            '{version: $version, api: $api, url: $url, sha256: $sha256}' > engine.json
+          sed -i "s/^val extractorVersion = \".*\"$/val extractorVersion = \"$LATEST\"/" app/build.gradle.kts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add engine.json app/build.gradle.kts
+          git commit -m "chore: publish extractor engine $LATEST"
+          git push origin main

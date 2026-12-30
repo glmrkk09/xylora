@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "versionCode": 1,
+  "apkUrl": "https://github.com/glmrkk09/Vitreo/releases/latest/download/vitreo-release.apk",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "changelog": "Initial release.\n• Native Compose UI with 1080p+ ad-free playback\n• Three-layer stream resolution (LocalExtractor → RemoteClients → Piped)\n• Offline MP4 downloads with Media3 Transformer\n• Built-in updater and downloadable clients.json"
+}
