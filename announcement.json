@@ -1,9 +1,9 @@
 {
-  "id": "2026-12-31-1",
+  "id": "newyear-2027",
   "active": true,
-  "enforced": true,
-  "type": "app",
-  "title": "TEST",
-  "message": "test by mark sheshh",
-  "button": "announcement"
+  "enforced": false,
+  "type": "info",
+  "title": "Happy New Year!",
+  "message": "Thanks for using Xylora.",
+  "button": "OK"
 }
