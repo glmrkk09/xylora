@@ -1,97 +1,219 @@
+<div align="center">
+
+<img src="app/src/main/res/drawable-nodpi/logo_xylora.png" alt="Xylora logo" width="120">
+
 # Xylora
 
-Native, ad-free YouTube client for Android. Kotlin + Jetpack Compose + Material 3, single `:app` module, everything inside the APK.
+**Watch, listen and sync together. A native, ad-free YouTube and music client for Android.**
 
-## Features
+![Version](https://img.shields.io/badge/version-2.0.0-7c3aed)
+![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7f52ff?logo=kotlin&logoColor=white)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
-- 1080p+ ad-free streaming via Media3 ExoPlayer with DASH video + audio muxing (`MergingMediaSource`), HLS/DASH fallback, VTT subtitles, 500 MB stream cache, quality picker, speed, loop, PiP, MediaSessionService background playback.
-- Four-layer `StreamSource` resolution:
-  1. `InnerTubeXSource` (InnerTubeX library, ReChord's resolution: probe before use, refused-client exclusions)
-  2. `LocalExtractorSource` (NewPipeExtractor)
-  3. `RemoteClientsSource` (Innertube clients from `clients.json`)
-  4. `PipedSource` (public instances)
-  - Lookups are coalesced, cached for 20 minutes and pinned to the proxy that minted them. A bot check rotates the IP (signed out only).
-  - UI shows "Retrying…" / "Switching source…" pills. Three consecutive total failures schedule a WorkManager `clients.json` refresh within 30 minutes.
-- Offline downloads: Media3 `Transformer` muxes video-only + audio-only DASH streams to MP4, single streams use HTTP Range resume. Saved to private app storage, or to a `.Vitreo` folder with `.nomedia` inside a user-picked SAF folder, so galleries do not index them. Completed downloads play from the local file. Foreground service with progress notification, pause/resume/cancel/retry, parallel scheduler from settings.
-- Self-updater: `update.json` manifest (version, versionCode, apkUrl, sha256, changelog), SHA-256 verified APK download, install via `PackageInstaller.Session`, 6-hour `UpdateWorker` + on-launch check, `InstallReceiver` for the user-action prompt.
-- Screens: Home, Search, Channel, Playlist, Player, Downloads, Library, Subscriptions, Settings, Account.
-- Local persistence: Room (progress, downloads, subscriptions, search history, library), DataStore (settings, cookie jar, clients cache), no telemetry, no accounts, no web scraping.
+[Download](https://github.com/glmrkk09/Xylora/releases/latest) · [Features](#-features) · [Build](#-build) · [Help](#-troubleshooting)
 
-## Repository setup
+</div>
 
-1. The repo is set to `glmrkk09/Xylora`. To use a different one, either:
-   - edit `gradle.properties`: `xyloraRepo=yourname/xylora`, or
-   - pass `-PxyloraRepo=yourname/xylora` to Gradle / CI (the release workflow passes `${{ github.repository }}` automatically).
-2. `BuildConfig.UPDATE_BASE_URL` becomes `https://raw.githubusercontent.com/<repo>/main`, so `update.json` and `clients.json` at the repo root are fetched live by installed apps. The APK also bundles a copy of `clients.json` in assets as the offline seed.
-3. Update your repo path in `update.json`'s `apkUrl` (the release workflow rewrites it on every tag).
+---
 
-## Build
+## 📲 Install
 
-Requirements: JDK 17, Android SDK platform 37.
+1. Download `xylora-release.apk` from the [latest release](https://github.com/glmrkk09/Xylora/releases/latest).
+2. Open it and allow installs from your browser or file manager if Android asks.
+3. Launch Xylora. Signing in is optional.
 
-```bash
-./gradlew assembleDebug          # debug APK
-./gradlew assembleRelease        # release APK (signed if env vars are present)
-```
+## ✨ Features
 
-Release signing env vars (all optional; falls back to debug signing):
+### ▶️ Playback
+- Ad-free streaming with Media3 ExoPlayer, background playback and media controls
+- 8D audio
+- Play music stored on your device
 
-| Variable | Purpose |
+### 🎤 Lyrics
+- Word-synced and line-synced lyrics from several providers, selectable in Settings
+- Romanization and lyric sharing
+
+| Word or syllable timing | Line timing |
 | --- | --- |
-| `VITREO_KEYSTORE` | path to keystore (or `KEYSTORE_PATH`) |
-| `VITREO_KEYSTORE_PASSWORD` | store password |
-| `VITREO_KEY_ALIAS` | key alias |
-| `VITREO_KEY_PASSWORD` | key password |
+| YouLyPlus, BetterLyrics, lrc.red, SimpMusic, Deezer, NetEase, BiniLyrics, Unison, BetterLyrics Portato | LRCLIB, YouTube Music, QQ Music, KuGou |
 
-## Releases and auto-updates
+### 👥 Listen Together
+- Shared queue and synced playback for up to 10 people
+- Voice chat, reactions and pranks (you can turn pranks off in the room)
+- Host from your phone over Wi-Fi, hotspot or a Cloudflare tunnel, or run your own server
+
+### 📥 Library and downloads
+- Offline downloads with a parallel download scheduler and quality setting
+- History, subscriptions, library and playback progress
+- Optional Google sign-in, or paste cookies
+
+### ⚙️ App
+- English, Filipino, Español and Bahasa Indonesia
+- Built-in updater with SHA-256 verification
+- Remote announcements, including required-update notices
+- Crash reports you can read and copy, plus an error log
+
+## 🔀 How streams are resolved
+
+Sources are tried in order until one works.
+
+```mermaid
+flowchart TD
+    A[Play request] --> B[1. InnerTubeX]
+    B -->|fails| C[2. NewPipeExtractor]
+    C -->|fails| D[3. clients.json clients]
+    D -->|fails| E[4. Piped]
+    E -->|fails| F[5. Invidious]
+```
+
+When YouTube shows a bot check, signing in is the recommended fix. Signed-out users can also use IP rotation, network switching or a relay. See [BYPASS.md](BYPASS.md).
+
+## 🧱 Tech stack
+
+| Area | Used |
+| --- | --- |
+| UI | Jetpack Compose, Material 3, Navigation Compose |
+| Media | Media3 1.5.0 (ExoPlayer, Session, Transformer) |
+| Network | Cronet, OkHttp 4.12.0, Ktor 3.6.0 |
+| Extraction | InnerTubeX 0.13.2, NewPipeExtractor 0.27.1 |
+| Storage | Room 2.8.4, DataStore |
+| Background | WorkManager, foreground services |
+| Images | Coil |
+
+## 🔐 Permissions
+
+| Permission | Why |
+| --- | --- |
+| Internet, network and Wi-Fi state | Streaming and party connections |
+| Record audio | Party voice chat |
+| Read media and storage | Playing device music |
+| Notifications and foreground services | Playback, downloads and parties |
+| Install packages | In-app updates |
+| Wake lock, vibrate | Keeping sessions alive and haptics |
+
+## 🩺 Troubleshooting
+
+<details>
+<summary><b>“Sign in to confirm that you’re not a bot”</b></summary>
+
+Sign in from the Account screen. If you stay signed out, try IP rotation in Settings or switch between Wi-Fi and mobile data.
+</details>
+
+<details>
+<summary><b>Videos won’t play</b></summary>
+
+In Settings, refresh `clients.json` and the server list, then retry.
+</details>
+
+<details>
+<summary><b>An update won’t install</b></summary>
+
+The new APK must be signed with the same key as the installed one.
+</details>
+
+<details>
+<summary><b>Party invite link doesn’t connect</b></summary>
+
+Local links only work on the host’s Wi-Fi or hotspot.
+</details>
+
+## 🛠 Build
+
+Requirements: JDK 17 and Android SDK platform 37. The Gradle wrapper uses 8.11.1.
 
 ```bash
-git tag v1.0.1
-git push origin v1.0.1
+./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
-`.github/workflows/release.yml` builds the release APK, computes its SHA-256, rewrites `update.json`, commits it to `main`, and publishes a GitHub Release with `xylora-release.apk` and `update.json`. Installed apps pick up the new manifest within 6 hours or immediately on next launch.
+The bundled `cloudflared` binary is **arm64-v8a only**, so tunnel hosting needs an arm64 device.
 
-If CI signs releases with a dedicated keystore, add repository secrets: `VITREO_KEYSTORE_BASE64`, `VITREO_KEYSTORE_PASSWORD`, `VITREO_KEY_ALIAS`, `VITREO_KEY_PASSWORD`.
+### Signing
 
-## Updating `clients.json` remotely
+Release builds fall back to debug signing if no keystore is found.
 
-Push an updated `clients.json` (same schema as `app/src/main/assets/clients.json`) to the repo root. Apps fetch it on launch, hourly via WorkManager, and after repeated resolver failures. `requiresPotoken: true` entries are skipped automatically.
+| Variable | Fallback | Purpose |
+| --- | --- | --- |
+| `VITREO_KEYSTORE` | `KEYSTORE_PATH` | Keystore path |
+| `VITREO_KEYSTORE_PASSWORD` | `KEYSTORE_PASSWORD` | Store password |
+| `VITREO_KEY_ALIAS` | `KEY_ALIAS` | Key alias |
+| `VITREO_KEY_PASSWORD` | `KEY_PASSWORD` | Key password |
 
-Example:
+## 🔧 Configuration
 
-```json
-{
-  "updated": "2026-12-27",
-  "clients": [
-    {
-      "name": "ANDROID_VR",
-      "version": "1.62.27",
-      "clientNameId": 28,
-      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12; GB) gzip",
-      "requiresPotoken": false,
-      "priority": 1,
-      "androidSdkVersion": 32,
-      "osName": "Android",
-      "osVersion": "12",
-      "deviceMake": "Oculus",
-      "deviceModel": "Quest 3"
-    }
-  ]
-}
+Set these in `gradle.properties` or pass them with `-P`:
+
+| Property | Default | Purpose |
+| --- | --- | --- |
+| `xyloraRepo` | `glmrkk09/Xylora` | Repo used for updates and remote files |
+| `partyServer` | `https://xylora-party.jxsyed-vfx.workers.dev` | Party server and default relay |
+
+If you change `partyServer`, also update the invite link host in `AndroidManifest.xml`.
+
+## 🌐 Remote files
+
+Installed apps read these from the `main` branch:
+
+| File | Purpose |
+| --- | --- |
+| `update.json` | Latest version, APK URL, SHA-256 and changelog |
+| `clients.json` | Innertube client definitions |
+| `servers.json` | Piped instances |
+| `announcement.json` | In-app notices (`active`, `enforced`, `type`, `title`, `message`) |
+
+The app also checks for an optional `engine.json` (`version`, `api`, `url`, `sha256`) to update the extractor.
+
+## 🚀 Publishing a release
+
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`.
+2. Run `./gradlew assembleRelease` with your release keystore.
+3. Upload the APK to a GitHub Release as `xylora-release.apk`.
+4. Update `update.json` with the same version, the APK's SHA-256 and a changelog, then push to `main`.
+
+Always sign with the same key, or installed apps cannot update.
+
+## 🎉 Party server
+
+**Cloudflare Worker**
+
+```bash
+cd server
+npx wrangler deploy
 ```
 
-## Project layout
+Set `CERT_SHA256` in `wrangler.toml` to your signing certificate fingerprint so invite links open in the app.
+
+**Node.js 18+**
+
+```bash
+cd server
+npm start
+```
+
+## 📁 Project layout
 
 ```
 app/src/main/java/com/xylora/app/
-  data/network/    Cronet + OkHttp, clients.json, three StreamSources, StreamResolver
-  data/local/      Room entities, DAOs, database
-  data/prefs/      DataStore settings
-  data/repo/       VideoRepository
-  playback/        ExoBuilder, PlaybackService (MediaSessionService), ProgressTracker
-  download/        HlsDownloader (Transformer muxer), DownloadWorker/Scheduler/Service, MediaStoreWriter
-  update/          AppUpdater, UpdateWorker, ClientsRefreshWorker, InstallReceiver
-  di/              AppGraph (manual DI)
-  ui/              AppNav, theme, components, screens
+  data/       network, local database, preferences, lyrics, backup, repository
+  playback/   ExoPlayer setup, media session, captions, 8D audio
+  download/   download scheduler, workers, storage
+  party/      party client, server, tunnel, voice
+  engine/     extractor loading
+  update/     app updater, tool checks, announcements
+  ui/         navigation, theme, components, player, screens
+  di/         manual dependency graph
+server/       party server and relay
 ```
+
+## 🙏 Credits
+
+Parts of Xylora are ported or adapted from [ReChord](https://github.com/dabestakoh/ReChord), a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by Kushagra Singh. See [NOTICE](NOTICE).
+
+## 📄 License
+
+GPL-3.0. If you distribute Xylora, distribute its source under the same license. See [LICENSE](LICENSE).
+
+## ⚠️ Disclaimer
+
+Xylora is an unofficial client and is not affiliated with or endorsed by YouTube or Google. Using it may break YouTube's Terms of Service.
