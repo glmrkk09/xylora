@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-29",
+  "updated": "2026-12-31",
   "clients": [
     {
       "name": "WEB_REMIX",
@@ -164,6 +164,19 @@
       "osVersion": "11",
       "loginSupported": false,
       "includeUserAgentInContext": true
+    },
+    {
+      "name": "WEB_EMBEDDED_PLAYER",
+      "version": "1.20260708.00.00",
+      "clientNameId": 56,
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+      "requiresPotoken": false,
+      "priority": 13,
+      "loginSupported": true,
+      "useSignatureTimestamp": true,
+      "useWebPoTokens": true,
+      "embedded": true,
+      "useMusicPlayerEndpoint": false
     }
   ]
 }
