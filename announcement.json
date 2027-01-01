@@ -2,8 +2,8 @@
   "id": "2026-12-31-2",
   "active": true,
   "enforced": false,
-  "type": "clients",
-  "title": "Happy New Year! 🎉",
-  "message": "Happy New Year to all! We also have new playback settings for you. Tap to update.",
-  "button": "Update now"
+  "type": "info",
+  "title": "About the app",
+  "message": "have problems, just click the link in the repo and drop your ratings there",
+  "button": "Skip"
 }
