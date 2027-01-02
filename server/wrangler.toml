@@ -26,9 +26,5 @@ new_sqlite_classes = ["Friends"]
 tag = "v3"
 new_sqlite_classes = ["Updates"]
 
-[[r2_buckets]]
-binding = "APKS"
-bucket_name = "xylora-apks"
-
 [vars]
 CERT_SHA256 = ""
