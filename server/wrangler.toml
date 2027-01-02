@@ -10,6 +10,10 @@ class_name = "Party"
 name = "FRIENDS"
 class_name = "Friends"
 
+[[durable_objects.bindings]]
+name = "UPDATES"
+class_name = "Updates"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Party"]
@@ -17,6 +21,14 @@ new_sqlite_classes = ["Party"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Friends"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Updates"]
+
+[[r2_buckets]]
+binding = "APKS"
+bucket_name = "xylora-apks"
 
 [vars]
 CERT_SHA256 = ""

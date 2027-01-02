@@ -101,6 +101,8 @@ async function handleRelay(request, url) {
   return new Response(noBody ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }
 
+export { Updates } from "./updates.js";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -108,6 +110,9 @@ export default {
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
     if (url.pathname === "/ws/friends") return env.FRIENDS.get(env.FRIENDS.idFromName("hub")).fetch(request);
+    if (url.pathname === "/telegram" || url.pathname.startsWith("/upload/") || url.pathname.startsWith("/api/private-update/")) {
+      return env.UPDATES.get(env.UPDATES.idFromName("hub")).fetch(request);
+    }
     const party = (code) => env.PARTY.get(env.PARTY.idFromName(code.toUpperCase()));
 
     if (request.method === "POST" && url.pathname === "/api/parties") {
@@ -517,6 +522,7 @@ export class Friends {
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, code TEXT UNIQUE, pid TEXT, name TEXT, avatar TEXT, tag TEXT, seen INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS pids ON users (pid)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS stats (id TEXT PRIMARY KEY, data TEXT)");
     // state is seen from a: out, in, friend or blocked.
     this.sql.exec("CREATE TABLE IF NOT EXISTS links (a TEXT, b TEXT, state TEXT, PRIMARY KEY (a, b))");
   }
@@ -589,8 +595,33 @@ export class Friends {
       const others = this.rows("SELECT b FROM links WHERE a = ?", me);
       this.sql.exec("DELETE FROM links WHERE a = ? OR b = ?", me, me);
       this.sql.exec("DELETE FROM users WHERE id = ?", me);
+      this.sql.exec("DELETE FROM stats WHERE id = ?", me);
       for (const { b } of others) this.list(b);
       return socket.close(1000, "deleted");
+    }
+
+    // Listening stats: stored only while sharing is on, shown only to confirmed friends.
+    if (f.type === "stats") {
+      const data = String(f.data ?? "");
+      if (data) this.sql.exec("INSERT OR REPLACE INTO stats VALUES (?, ?)", me, data);
+      else this.sql.exec("DELETE FROM stats WHERE id = ?", me);
+      return;
+    }
+    if (f.type === "profile") {
+      const id = String(f.id ?? "");
+      if (this.link(me, id) !== "friend") return;
+      return this.send(me, { type: "profile", id, data: this.rows("SELECT data FROM stats WHERE id = ?", id)[0]?.data ?? "" });
+    }
+
+    if (f.type === "invite") {
+      const id = String(f.id ?? "");
+      if (this.link(me, id) !== "friend") return;
+      if (Date.now() - (held.invited ?? 0) < 3000) return say("Wait a moment, then try again.");
+      socket.serializeAttachment({ ...held, invited: Date.now() });
+      if (!this.online(id)) return say("They're not online right now.");
+      const { name } = this.rows("SELECT name FROM users WHERE id = ?", me)[0];
+      this.send(id, { type: "invite", name, server: String(f.server ?? "").slice(0, 200), code: String(f.code ?? "").slice(0, 6) });
+      return say("Invite sent.");
     }
 
     let other = String(f.id ?? "");
