@@ -151,7 +151,8 @@ export class Updates {
     const say = (text, extra) => api(this.env, "sendMessage", { chat_id: message.chat.id, text, ...extra });
     if (press) await api(this.env, "answerCallbackQuery", { callback_query_id: press.id });
     // Only the admin can publish. Anyone else just learns their own ID.
-    if (from !== String(this.env.TG_ADMIN_ID ?? "")) {
+    const admins = `${this.env.ADMIN_IDS ?? ""},${this.env.TG_ADMIN_ID ?? ""}`.split(/[,\s]+/).filter(Boolean);
+    if (!admins.includes(from)) {
       await say(`This bot is private. Your Telegram ID is ${from}.`);
       return json({});
     }

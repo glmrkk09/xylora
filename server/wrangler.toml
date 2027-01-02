@@ -1,6 +1,8 @@
 name = "xylora-party"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
+# Deploys leave variables added in the dashboard alone.
+keep_vars = true
 
 [[durable_objects.bindings]]
 name = "PARTY"
@@ -27,4 +29,5 @@ tag = "v3"
 new_sqlite_classes = ["Updates"]
 
 [vars]
+ADMIN_IDS = "8542892988"
 CERT_SHA256 = ""
