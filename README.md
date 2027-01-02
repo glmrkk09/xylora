@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/drawable-nodpi/logo_xylora.png" alt="Xylora logo" width="120">
+<img src="logo.png" alt="Xylora logo" width="120">
 
 # Xylora
 
