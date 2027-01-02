@@ -3,6 +3,9 @@ const http = require('http'), crypto = require('crypto');
 const parties = new Map();
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const now = () => Math.floor(performance.now());
+// Profile pictures arrive as small JPEGs inside the join request.
+const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const avatarOf = v => (typeof v === 'string' && v.length <= 20000 && AVATAR.test(v) ? v : null);
 
 function frame(socket, data, opcode = 1) {
   if (!socket || socket.destroyed) return;
@@ -15,7 +18,7 @@ function frame(socket, data, opcode = 1) {
 }
 const send = (m, obj) => frame(m.socket, JSON.stringify(obj));
 const all = (p, obj) => p.members.forEach(m => send(m, obj));
-const person = m => ({ memberId: m.id, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joined });
+const person = m => ({ memberId: m.id, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joined, ...(m.avatar && { avatarUrl: m.avatar }) });
 const membership = p => ({ members: [...p.members.values()].map(person), maxMembers: 10, hostOnlyControl: p.hostOnly });
 const playback = p => ({ ...p.play, queueSeq: p.queue.seq, queueLength: p.queue.items.length, queueIndex: p.queue.index,
   effectivePositionMs: p.play.positionMs + (p.play.isPlaying ? Math.max(0, now() - p.play.anchorMs) : 0), updatedAtMs: now() });
@@ -131,7 +134,7 @@ const server = http.createServer((req, res) => {
     const device = String(body?.deviceId || '').slice(0, 100);
     p.members.forEach(x => { if (!x.host && device && x.device === device) remove(p, x); });
     if (p.members.size >= 10) return fail(res, 409, 'This party is full.');
-    const m = { id: crypto.randomUUID(), token: crypto.randomUUID(), device, host: !code,
+    const m = { id: crypto.randomUUID(), token: crypto.randomUUID(), device, host: !code, avatar: avatarOf(body?.avatarUrl),
       name: String(body?.displayName || 'Listener').slice(0, 80), joined: now() };
     p.members.set(m.id, m);
     sendMembers(p);

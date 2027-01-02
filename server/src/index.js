@@ -6,6 +6,9 @@ const MAX_MEMBERS = 10;
 const LEAD_MS = 600;
 const GATHER_LIMIT_MS = 8000;
 const EMPTY_LIMIT_MS = 5 * 60 * 1000;
+// Profile pictures arrive as small JPEGs inside the join request.
+const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const avatarOf = (v) => (typeof v === "string" && v.length <= 20000 && AVATAR.test(v) ? v : null);
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -28,9 +31,80 @@ const assetLinks = (env) => {
   ]);
 };
 
+const RELAY_HOSTS = [
+  "youtube.com", "youtu.be", "googlevideo.com", "googleapis.com",
+  "ggpht.com", "googleusercontent.com", "ytimg.com", "google.com",
+];
+const STRIP_REQUEST = new Set([
+  "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+  "te", "trailer", "transfer-encoding", "upgrade", "content-length", "accept-encoding",
+  "cf-connecting-ip", "cf-ipcountry", "cf-ray", "cf-visitor", "x-forwarded-for",
+  "x-forwarded-proto", "x-real-ip",
+]);
+const STRIP_RESPONSE = new Set([
+  "content-encoding", "content-length", "transfer-encoding", "connection",
+  "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
+]);
+
+const relayAllowedHost = (hostname) => {
+  const h = hostname.toLowerCase();
+  return RELAY_HOSTS.some((d) => h === d || h.endsWith(`.${d}`));
+};
+
+async function handleRelay(request, url) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS",
+        "Access-Control-Allow-Headers": "*",
+      },
+    });
+  }
+  const raw = url.searchParams.get("u");
+  if (!raw) return json({ error: "relay", message: "Missing u" }, 400);
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    return json({ error: "relay", message: "Bad u" }, 400);
+  }
+  if (target.protocol !== "https:" && target.protocol !== "http:") {
+    return json({ error: "relay", message: "Bad protocol" }, 400);
+  }
+  if (!relayAllowedHost(target.hostname)) {
+    return json({ error: "relay", message: "Host not allowed" }, 403);
+  }
+  const headers = new Headers();
+  for (const [k, v] of request.headers) {
+    if (!STRIP_REQUEST.has(k.toLowerCase())) headers.set(k, v);
+  }
+  const init = { method: request.method, headers, redirect: "follow" };
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    init.body = await request.arrayBuffer();
+  }
+  let upstream;
+  try {
+    upstream = await fetch(target.toString(), init);
+  } catch (e) {
+    return json({ error: "relay", message: String(e?.message ?? e) }, 502);
+  }
+  const out = new Headers();
+  for (const [k, v] of upstream.headers) {
+    if (!STRIP_RESPONSE.has(k.toLowerCase())) out.set(k, v);
+  }
+  out.set("Access-Control-Allow-Origin", "*");
+  out.set("Access-Control-Expose-Headers", "*");
+  const method = request.method.toUpperCase();
+  const noBody = method === "HEAD" || upstream.status === 204 || upstream.status === 304;
+  return new Response(noBody ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/relay" || url.pathname === "/relay/") return handleRelay(request, url);
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
     const party = (code) => env.PARTY.get(env.PARTY.idFromName(code.toUpperCase()));
@@ -120,6 +194,7 @@ export class Party {
     }
     const member = {
       id: crypto.randomUUID(), device, name, host,
+      avatar: avatarOf(body?.avatarUrl),
       token: crypto.randomUUID(), joinedAt: Date.now(), socket: null, lastFx: 0,
     };
     this.members.set(member.id, member);
@@ -345,7 +420,7 @@ export class Party {
   }
 
   memberJson(m) {
-    return { memberId: m.id, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joinedAt };
+    return { memberId: m.id, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joinedAt, ...(m.avatar && { avatarUrl: m.avatar }) };
   }
 
   membership() {
