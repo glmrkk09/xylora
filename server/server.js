@@ -59,6 +59,12 @@ function handle(p, m, msg) {
   if (msg.type === 'ping') return send(m, { type: 'pong', clientMs: msg.clientMs, serverMs: now() });
   if (msg.type === 'syncQueue') return send(m, { type: 'queue', queue: p.queue });
   if (msg.type === 'ready') { if (msg.seq === p.play.seq) { p.ready.add(m.id); release(p); } return; }
+  if (msg.type === 'chat') {
+    const message = String(msg.text || '').trim().slice(0, 500);
+    if (!message || now() - (m.lastChat || 0) < 300) return;
+    m.lastChat = now();
+    return all(p, { type: 'chat', fromId: m.id, text: message });
+  }
   if (msg.type === 'fx' && now() - (m.lastFx || 0) >= 700) {
     m.lastFx = now();
     return all(p, { type: 'fx', kind: String(msg.kind).slice(0, 16), fromId: m.id, to: String(msg.to || '').slice(0, 64) });

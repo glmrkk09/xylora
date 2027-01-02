@@ -107,6 +107,7 @@ export default {
     if (url.pathname === "/relay" || url.pathname === "/relay/") return handleRelay(request, url);
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
     const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    if (url.pathname === "/ws/friends") return env.FRIENDS.get(env.FRIENDS.idFromName("hub")).fetch(request);
     const party = (code) => env.PARTY.get(env.PARTY.idFromName(code.toUpperCase()));
 
     if (request.method === "POST" && url.pathname === "/api/parties") {
@@ -192,8 +193,10 @@ export class Party {
       this.code = wanted;
       this.createdAt = Date.now();
     }
+    // A hash, so the room can point at a friend account without showing the device id.
+    const userId = device ? await sha(device) : "";
     const member = {
-      id: crypto.randomUUID(), device, name, host,
+      id: crypto.randomUUID(), userId, device, name, host,
       avatar: avatarOf(body?.avatarUrl),
       token: crypto.randomUUID(), joinedAt: Date.now(), socket: null, lastFx: 0,
     };
@@ -312,6 +315,14 @@ export class Party {
       case "control":
         this.control(member, frame);
         break;
+      case "chat": {
+        const message = String(frame.text ?? "").trim().slice(0, 500);
+        if (message && Date.now() - (member.lastChat || 0) >= 300) {
+          member.lastChat = Date.now();
+          this.broadcast({ type: "chat", fromId: member.id, text: message });
+        }
+        break;
+      }
       case "fx":
         if (Date.now() - member.lastFx >= 700) {
           member.lastFx = Date.now();
@@ -420,7 +431,7 @@ export class Party {
   }
 
   memberJson(m) {
-    return { memberId: m.id, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joinedAt, ...(m.avatar && { avatarUrl: m.avatar }) };
+    return { memberId: m.id, userId: m.userId, displayName: m.name, isHost: m.host, connected: !!m.socket, joinedAtMs: m.joinedAt, ...(m.avatar && { avatarUrl: m.avatar }) };
   }
 
   membership() {
@@ -491,5 +502,147 @@ export class Party {
       status: code ? 200 : 404,
       headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
     });
+  }
+}
+
+async function sha(text) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Friends: one shared object. Sockets hibernate, so waiting online costs nothing.
+export class Friends {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, code TEXT UNIQUE, pid TEXT, name TEXT, avatar TEXT, tag TEXT, seen INTEGER)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS pids ON users (pid)");
+    // state is seen from a: out, in, friend or blocked.
+    this.sql.exec("CREATE TABLE IF NOT EXISTS links (a TEXT, b TEXT, state TEXT, PRIMARY KEY (a, b))");
+  }
+
+  rows(query, ...args) { return this.sql.exec(query, ...args).toArray(); }
+  link(a, b) { return this.rows("SELECT state FROM links WHERE a = ? AND b = ?", a, b)[0]?.state; }
+  set(a, b, state) { this.sql.exec("INSERT OR REPLACE INTO links VALUES (?, ?, ?)", a, b, state); }
+  drop(a, b) { this.sql.exec("DELETE FROM links WHERE a = ? AND b = ?", a, b); }
+  online(id, not) { return this.ctx.getWebSockets(id).some((s) => s !== not && s.readyState === 1); }
+  send(id, frame) {
+    for (const s of this.ctx.getWebSockets(id)) try { s.send(JSON.stringify(frame)); } catch {}
+  }
+
+  async fetch(request) {
+    const key = (request.headers.get("Authorization") ?? "").replace("Bearer ", "");
+    if (request.headers.get("Upgrade") !== "websocket" || key.length < 32) return fail(401, "Not allowed.");
+    const id = await sha(key);
+    const [client, socket] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(socket, [id]);
+    socket.serializeAttachment({ id, added: 0 });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  list(id) {
+    const found = this.rows("SELECT u.id, u.name, u.tag, u.seen, l.state FROM links l JOIN users u ON u.id = l.b WHERE l.a = ?", id);
+    this.send(id, {
+      type: "list",
+      people: found.map((p) => ({ ...p, seen: p.state === "friend" ? p.seen : 0, online: p.state === "friend" && this.online(p.id) })),
+    });
+  }
+
+  presence(id, online) {
+    for (const { b } of this.rows("SELECT b FROM links WHERE a = ? AND state = 'friend'", id)) {
+      this.send(b, { type: "presence", id, online, seen: Date.now() });
+    }
+  }
+
+  async webSocketMessage(socket, text) {
+    if (typeof text !== "string" || text.length > 30000) return;
+    let f;
+    try { f = JSON.parse(text); } catch { return; }
+    const held = socket.deserializeAttachment();
+    const me = held.id;
+    const user = () => this.rows("SELECT code, tag FROM users WHERE id = ?", me)[0];
+    const say = (message) => this.send(me, { type: "notice", message });
+
+    if (f.type === "hello") {
+      const first = !user();
+      if (first) {
+        const random = crypto.getRandomValues(new Uint8Array(8));
+        const code = Array.from(random, (b) => ALPHABET[b % ALPHABET.length]).join("");
+        const pid = f.pid ? await sha(f.pid) : "";
+        // The first account to claim a room id keeps it.
+        const taken = this.rows("SELECT 1 FROM users WHERE pid = ?", pid).length > 0;
+        this.sql.exec("INSERT OR IGNORE INTO users VALUES (?, ?, ?, '', NULL, '', 0)", me, code, taken ? "" : pid);
+      }
+      this.sql.exec("UPDATE users SET name = ? WHERE id = ?", String(f.name ?? "").slice(0, 40) || "Listener", me);
+      this.send(me, { type: "me", ...user() });
+      this.list(me);
+      this.presence(me, true);
+      return;
+    }
+    if (!user()) return;
+    if (f.type === "avatar") {
+      this.sql.exec("UPDATE users SET avatar = ?, tag = ? WHERE id = ?", avatarOf(f.avatar), String(f.tag ?? "").slice(0, 20), me);
+      for (const { b } of this.rows("SELECT b FROM links WHERE a = ?", me)) this.list(b);
+      return;
+    }
+    if (f.type === "delete") {
+      const others = this.rows("SELECT b FROM links WHERE a = ?", me);
+      this.sql.exec("DELETE FROM links WHERE a = ? OR b = ?", me, me);
+      this.sql.exec("DELETE FROM users WHERE id = ?", me);
+      for (const { b } of others) this.list(b);
+      return socket.close(1000, "deleted");
+    }
+
+    let other = String(f.id ?? "");
+    if (f.type === "add") {
+      if (Date.now() - held.added < 1000) return say("Wait a moment, then try again.");
+      socket.serializeAttachment({ ...held, added: Date.now() });
+      const found = f.userId
+        ? this.rows("SELECT id FROM users WHERE pid = ?", String(f.userId))
+        : this.rows("SELECT id FROM users WHERE code = ?", String(f.code ?? "").toUpperCase());
+      other = found[0]?.id;
+      if (!other) return say(f.userId ? "They haven't turned on friends yet." : "No one has that friend code.");
+      if (other === me) return say("That's your own code.");
+      const mine = this.link(me, other);
+      if (mine === "friend") return say("You're already friends.");
+      if (mine === "blocked") return say("Unblock them first.");
+      // A blocked sender gets the same answer as anyone else.
+      if (this.link(other, me) === "blocked") return say("Friend request sent.");
+      if (mine !== "in") {
+        if (this.rows("SELECT 1 FROM links WHERE a = ? AND state = 'in'", other).length >= 50) return say("Their request list is full.");
+        this.set(me, other, "out");
+        this.set(other, me, "in");
+        say("Friend request sent.");
+      } else f.type = "accept";
+    }
+
+    const mine = this.link(me, other);
+    if (f.type === "accept" && mine === "in") {
+      this.set(me, other, "friend");
+      this.set(other, me, "friend");
+    } else if (f.type === "remove" && mine) {
+      this.drop(me, other);
+      if (mine !== "blocked" && this.link(other, me) !== "blocked") this.drop(other, me);
+    } else if (f.type === "block" && mine) {
+      this.set(me, other, "blocked");
+      if (this.link(other, me) !== "blocked") this.drop(other, me);
+    } else if (f.type === "photo" && mine && mine !== "blocked") {
+      const p = this.rows("SELECT avatar, tag FROM users WHERE id = ?", other)[0];
+      if (p?.avatar) this.send(me, { type: "photo", id: other, ...p });
+      return;
+    } else if (f.type !== "add") return;
+    this.list(me);
+    this.list(other);
+  }
+
+  webSocketClose(socket) { this.left(socket); }
+  webSocketError(socket) { this.left(socket); }
+
+  left(socket) {
+    const { id } = socket.deserializeAttachment();
+    try { socket.close(1000); } catch {}
+    if (this.online(id, socket)) return;
+    this.sql.exec("UPDATE users SET seen = ? WHERE id = ?", Date.now(), id);
+    this.presence(id, false);
   }
 }
