@@ -8,15 +8,25 @@ const api = (env, method, body) =>
   }).then((r) => r.json());
 
 const MENU = { inline_keyboard: [
-  [{ text: "New code: one phone", callback_data: "one" }],
-  [{ text: "New code: many phones", callback_data: "many" }],
-  [{ text: "My codes", callback_data: "list" }],
+  [{ text: "📱 New code: one phone", callback_data: "one" }],
+  [{ text: "👥 New code: many phones", callback_data: "many" }],
+  [{ text: "🔑 My codes", callback_data: "list" }],
 ] };
 
-const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Upload APK</title><body style="font-family:sans-serif;padding:24px">
-<h2>Upload APK</h2><p>Up to 200 MB. Keep this page open.</p>
-<input type="file" id="f" accept=".apk"><p id="s"></p>
+const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Upload APK</title>
+<style>
+:root{color-scheme:dark light;--bg:#0b1220;--card:#121c30;--bd:#2a3a58;--fg:#e8eef9;--mut:#9fb0cc;--acc:#3dd6b0}
+@media(prefers-color-scheme:light){:root{--bg:#eef3f8;--card:#fff;--bd:#c9d5e6;--fg:#14203a;--mut:#506080;--acc:#00806a}}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:420px;margin:auto;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:22px}
+h1{margin:0;font-size:1.4rem}p{color:var(--mut);overflow-wrap:anywhere}
+label{display:block;text-align:center;padding:28px 12px;border:2px dashed var(--bd);border-radius:12px;font-weight:600;color:var(--acc)}
+input{display:none}progress{width:100%;height:12px;accent-color:var(--acc)}
+</style>
+<main><h1>📦 Upload APK</h1><p>Up to 200 MB. Keep this page open.</p>
+<label>Tap to choose your APK<input type="file" id="f" accept=".apk"></label>
+<progress id="bar" max="100" value="0" hidden></progress><p id="s"></p></main>
 <script>
 f.onchange = async () => {
   const file = f.files[0];
@@ -24,19 +34,35 @@ f.onchange = async () => {
   if (!/\\.apk$/i.test(file.name)) return s.textContent = "Choose an .apk file.";
   if (file.size > 200e6) return s.textContent = "That file is over 200 MB.";
   f.disabled = true;
-  const send = async (url, options) => {
-    const r = await fetch(url, options);
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.message);
-    return body;
+  bar.hidden = false;
+  const size = 4000000, count = Math.ceil(file.size / size), sent = [], began = Date.now();
+  const put = (i) => new Promise((done, fail) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", location.pathname + "?part=" + i);
+    x.upload.onprogress = (e) => {
+      sent[i] = e.loaded;
+      const total = sent.reduce((a, b) => a + (b || 0), 0);
+      bar.value = total * 100 / file.size;
+      s.textContent = file.name + " · " + Math.floor(bar.value) + "% · " + (total / 1000 / (Date.now() - began + 1)).toFixed(1) + " MB/s";
+    };
+    x.onload = () => x.status === 200 ? done() : fail(new Error("Server said " + x.status + "."));
+    x.onerror = () => fail(new Error("Connection lost."));
+    x.send(file.slice(i * size, (i + 1) * size));
+  });
+  let next = 0;
+  const worker = async () => {
+    while (next < count) {
+      const i = next++;
+      await put(i).catch(() => put(i)).catch(() => put(i));
+    }
   };
   try {
-    const size = 1000000;
-    for (let i = 0; i * size < file.size; i++) {
-      s.textContent = "Uploading " + Math.round(i * size * 100 / file.size) + "%";
-      await send(location.pathname + "?part=" + i, { method: "PUT", body: file.slice(i * size, (i + 1) * size) });
-    }
-    s.textContent = (await send(location.pathname + "?size=" + file.size + "&name=" + encodeURIComponent(file.name), { method: "POST" })).message;
+    await Promise.all([worker(), worker(), worker()]);
+    s.textContent = "Making your code…";
+    const r = await fetch(location.pathname + "?size=" + file.size + "&name=" + encodeURIComponent(file.name), { method: "POST" });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.message);
+    s.textContent = "✅ " + body.message;
   } catch (e) {
     s.textContent = "Upload failed: " + e.message + " Choose the file again.";
     f.disabled = false;
@@ -104,11 +130,14 @@ export class Updates {
     if (request.method === "GET") return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
     const id = key.slice(7);
     if (request.method === "PUT") {
-      const n = Number(url.searchParams.get("part"));
+      const part = Number(url.searchParams.get("part"));
       const data = await request.arrayBuffer();
-      if (!Number.isInteger(n) || n < 0 || n >= 200 || data.byteLength > 1000000) return json({ message: "Bad part." }, 400);
-      if (n === 0) await this.cleanup(id);
-      this.store.sql.exec("INSERT OR REPLACE INTO parts VALUES (?, ?, ?)", id, n, data);
+      if (!Number.isInteger(part) || part < 0 || part >= 50 || data.byteLength > 4000000) return json({ message: "Bad part." }, 400);
+      if (part === 0) await this.cleanup(id);
+      // Sent in 4 MB pieces for speed, saved as 1 MB rows.
+      for (let k = 0; k * 1000000 < data.byteLength; k++) {
+        this.store.sql.exec("INSERT OR REPLACE INTO parts VALUES (?, ?, ?)", id, part * 4 + k, data.slice(k * 1000000, (k + 1) * 1000000));
+      }
       return json({});
     }
     const name = (url.searchParams.get("name") ?? "").slice(0, 100);
@@ -159,22 +188,29 @@ export class Updates {
 
     const text = message.text ?? "";
     const doc = update.message?.document;
-    if (press?.data === "list") {
-      const all = [...(await this.store.list({ prefix: "code:" }))];
-      const lines = all.filter(([, v]) => v.expires > Date.now()).slice(-30)
-        .map(([k, v]) => `${k.slice(5)}  ${v.name}  ${v.once ? (v.device ? "used" : "one phone") : "many"}`);
-      await say(lines.length ? `${lines.join("\n")}\n\nRemove one with /delete CODE` : "No active codes.");
+    const active = async () => [...(await this.store.list({ prefix: "code:" }))].filter(([, v]) => v.expires > Date.now());
+    const remove = async (code) => {
+      const item = await this.store.get(`code:${code}`);
+      if (item?.parts) this.drop(item.parts);
+      return this.store.delete(`code:${code}`);
+    };
+    if (press?.data?.startsWith("del:")) {
+      await say((await remove(press.data.slice(4))) ? "🗑 Deleted." : "That code is already gone.");
+    } else if (press?.data === "list") {
+      const all = (await active()).slice(-20);
+      await say(all.length ? "🔑 Active codes. Tap one to delete it." : "No active codes.", {
+        reply_markup: { inline_keyboard: all.map(([k, v]) => [{
+          text: `🗑 ${k.slice(5)} · ${v.once ? (v.device ? "used" : "1 phone") : "many"} · ${v.name}`,
+          callback_data: `del:${k.slice(5)}`,
+        }]) },
+      });
     } else if (press) {
       await this.store.put("mode", press.data);
       const token = crypto.randomUUID();
       await this.store.put(`upload:${token}`, { once: press.data !== "many", chat: message.chat.id, expires: Date.now() + 3600000 });
       await say(`Send the APK here if it's up to 20 MB.\n\nBigger? Upload it on this page (up to 200 MB, link lasts 1 hour):\n${new URL(request.url).origin}/upload/${token}`);
     } else if (text.startsWith("/delete ")) {
-      const key = `code:${text.slice(8).trim().toUpperCase()}`;
-      const item = await this.store.get(key);
-      if (item?.parts) this.drop(item.parts);
-      const gone = await this.store.delete(key);
-      await say(gone ? "Deleted." : "No such code.");
+      await say((await remove(text.slice(8).trim().toUpperCase())) ? "Deleted." : "No such code.");
     } else if (doc || text.startsWith("https://")) {
       if (doc && !/\.apk$/i.test(doc.file_name ?? "")) await say("That isn't an .apk file.");
       else if (doc && doc.file_size > 20 * 1024 * 1024) await say("Too big for Telegram. Send /start and use the upload page.");
@@ -187,7 +223,7 @@ export class Updates {
         await say(`Code: ${code}\nWorks for ${DAYS} days.`);
       }
     } else {
-      await say("What do you want to do?", { reply_markup: MENU });
+      await say(`🛠 Update panel\n\nActive codes: ${(await active()).length}`, { reply_markup: MENU });
     }
     return json({});
   }
